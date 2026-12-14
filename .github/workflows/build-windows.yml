@@ -1,0 +1,61 @@
+name: Build Windows exe
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install pyinstaller
+
+    - name: Build exe
+      run: pyinstaller bburmazhy.spec --noconfirm
+
+    - name: Verify version info
+      run: |
+        powershell -command "$v=(Get-Item dist\bburmazhy.exe).VersionInfo; $v | Format-List *; foreach($c in 'bburmazhy','1.0.0','泸沽实验三班','彝汉大词典'){ if(\"$v\".Contains($c)){ Write-Host \"OK: $c\" } else { Write-Host \"MISSING: $c\"; exit 1 } }"
+
+    - name: Smoke test (headless launch)
+      run: |
+        $p = Start-Process -FilePath dist\bburmazhy.exe -PassThru
+        Start-Sleep -Seconds 8
+        if($p.HasExited){ Write-Host \"exe exited early with code $($p.ExitCode)\"; exit 1 } else { Write-Host 'exe running OK'; Stop-Process -Id $p.Id -Force }
+
+    - name: Package exe
+      run: Compress-Archive -Path dist\bburmazhy.exe -DestinationPath bburmazhy-1.0.0-windows.zip
+
+    - name: Upload artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: bburmazhy-1.0.0-windows
+        path: bburmazhy-1.0.0-windows.zip
+
+    - name: Release
+      if: startsWith(github.ref, 'refs/tags/v')
+      uses: softprops/action-gh-release@v2
+      with:
+        files: bburmazhy-1.0.0-windows.zip
+        name: bburmazhy ${{ github.ref_name }}
+        body: |
+          ## bburmazhy ${{ github.ref_name }}
+          《彝汉大词典》彝文识别软件 by 泸沽实验三班
+          解压后运行 bburmazhy.exe（Python 与依赖已内置，无需安装 Python）。
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
