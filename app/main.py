@@ -1,13 +1,15 @@
 import json, sys, html, traceback
 from pathlib import Path
-from PySide6.QtCore import Qt, QThread, Signal, QTimer
-from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QHBoxLayout,QVBoxLayout,QListWidget,QLabel,QPushButton,QFileDialog,QInputDialog,QMessageBox,QTextEdit,QSplitter,QSlider,QDialog)
+from PySide6.QtCore import Qt, QThread, Signal, QTimer, QSize
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QHBoxLayout,QVBoxLayout,QListWidget,QLabel,QPushButton,QFileDialog,QInputDialog,QMessageBox,QTextEdit,QSplitter,QSlider,QDialog,QLineEdit,QListWidgetItem,QToolTip)
 from .paths import get_resource_path
 from .mapping_store import MappingStore
 from .document import Document
 from .selector import BoxSelector,pixmap
 from .ocr import NuosuOCR
 from .pinyin_check import PinyinChecker
+from .word_export import export_word
 
 class Worker(QThread):
     page_done=Signal(int,str)
@@ -24,6 +26,23 @@ class Worker(QThread):
                 raw=engine.recognize(image)
                 checked, notes=checker.check(raw, self.auto_correct)
                 self.page_done.emit(i, checked + ("\n\n【校验记录】\n" + "\n".join(notes) if notes else ""))
+        except Exception: self.error.emit(traceback.format_exc())
+        finally:
+            if doc: doc.close()
+
+class SearchWorker(QThread):
+    found = Signal(int, str)
+    error = Signal(str)
+    def __init__(self, path, pages, query):
+        super().__init__(); self.path=path; self.pages=pages; self.query=query.casefold()
+    def run(self):
+        doc=None
+        try:
+            doc=Document(self.path); engine=NuosuOCR()
+            for page in self.pages:
+                if self.isInterruptionRequested(): break
+                text=engine.recognize(doc.render(page,200))
+                if self.query in text.casefold(): self.found.emit(page,text)
         except Exception: self.error.emit(traceback.format_exc())
         finally:
             if doc: doc.close()
@@ -63,28 +82,75 @@ class SamplePreview(QLabel):
         n = self.clicks; self.clicks = 0
         if n == 2: self.double_clicked.emit()
 
+class PageSlider(QSlider):
+    def __init__(self):
+        super().__init__(Qt.Horizontal)
+        self.sliderMoved.connect(self.show_page)
+    def show_page(self,value):
+        QToolTip.showText(self.mapToGlobal(self.rect().center()), f'第 {value+1} / {self.maximum()+1} 页', self)
+
+class SampleList(QListWidget):
+    double_clicked=Signal()
+    triple_clicked=Signal()
+    def __init__(self):
+        super().__init__(); self.click_count=0; self.last_id=None
+        self.timer=QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self.finish)
+        self.setIconSize(QSize(96,72))
+    def mousePressEvent(self,e):
+        if e.button()==Qt.LeftButton:
+            item=self.itemAt(e.position().toPoint())
+            sid=item.data(Qt.UserRole) if item else None
+            if sid is not None and sid==self.last_id and self.timer.isActive():
+                self.click_count+=1
+            else:
+                self.click_count=1; self.last_id=sid
+            self.timer.start(QApplication.doubleClickInterval())
+            if self.click_count==3:
+                self.timer.stop(); self.click_count=0; self.triple_clicked.emit()
+        super().mousePressEvent(e)
+    def mouseDoubleClickEvent(self,e):
+        if e.button()==Qt.LeftButton:
+            # Qt delivers the second press as a double-click event.
+            self.click_count=2; self.timer.start(QApplication.doubleClickInterval())
+        super().mouseDoubleClickEvent(e)
+    def finish(self):
+        if self.click_count==2: self.double_clicked.emit()
+        self.click_count=0
+
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('bburmazhy 1.0.1'); self.resize(1250,800)
-        self.store=MappingStore(); self.doc=None; self.page=0; self.image=None; self.worker=None; self.results=[]
+        super().__init__(); self.setWindowTitle('bburmazhy 1.0.2'); self.resize(1250,800)
+        self.search_worker=None; self.search_hits=[]; self.store=MappingStore(); self.doc=None; self.page=0; self.image=None; self.worker=None; self.results=[]
         self.chars=json.loads(get_resource_path('data/yi_chars_1165.json').read_text(encoding='utf8'))
         root=QWidget(); self.setCentralWidget(root); layout=QVBoxLayout(root); bar=QHBoxLayout(); layout.addLayout(bar)
         def button(text,fn,lay):
             b=QPushButton(text); b.clicked.connect(fn); lay.addWidget(b); return b
-        button('框选',self.select_mode,bar); button('识别',self.recognize,bar); button('导入 PDF/图片',self.open_file,bar)
+        button('识别',self.recognize,bar); button('导入 PDF/图片',self.open_file,bar)
+        button('导出 Word',self.export_word,bar); button('搜索',self.search,bar)
         button('导出 TXT',lambda:self.export(False),bar); button('导出 HTML',lambda:self.export(True),bar)
         split=QSplitter(); layout.addWidget(split,3)
-        self.list=QListWidget(); self.list.addItems(self.chars); split.addWidget(self.list)
+        left=QWidget(); ll=QVBoxLayout(left)
+        self.char_search=QLineEdit(); self.char_search.setPlaceholderText('搜索彝文'); ll.addWidget(self.char_search)
+        self.list=QListWidget(); self.list.addItems(self.chars); ll.addWidget(self.list); split.addWidget(left)
+        self.char_search.textChanged.connect(self.filter_chars)
         middle=QWidget(); ml=QVBoxLayout(middle); self.view=BoxSelector(); ml.addWidget(self.view)
         nav=QHBoxLayout(); ml.addLayout(nav); button('上一页',lambda:self.turn(-1),nav); button('下一页',lambda:self.turn(1),nav); self.page_label=QLabel(); nav.addWidget(self.page_label)
-        self.slider=QSlider(Qt.Horizontal); self.slider.setRange(0,0); self.slider.setTracking(False)
+        self.slider=PageSlider(); self.slider.setRange(0,0); self.slider.setTracking(False)
         nav.addWidget(self.slider,1); self.slider.valueChanged.connect(self.go_page); split.addWidget(middle)
-        self.preview=SamplePreview(); self.sample=None; self.preview.double_clicked.connect(self.enlarge_sample); self.preview.triple_clicked.connect(self.jump_sample); self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumWidth(140); self.preview.setScaledContents(False); split.addWidget(self.preview); split.setSizes([140,850,220])
+        right=QWidget(); rl=QVBoxLayout(right)
+        self.sample_search=QLineEdit(); self.sample_search.setPlaceholderText('搜索全部已框选图片'); rl.addWidget(self.sample_search)
+        self.all_samples=QPushButton('显示全部图片'); rl.addWidget(self.all_samples); self.all_samples.clicked.connect(self.show_all_samples)
+        self.show_all=False
+        self.samples=SampleList(); rl.addWidget(self.samples)
+        self.sample=None; self.samples.currentItemChanged.connect(self.choose_sample)
+        self.samples.double_clicked.connect(self.enlarge_sample); self.samples.triple_clicked.connect(self.jump_sample)
+        self.sample_search.textChanged.connect(self.refresh_samples)
+        split.addWidget(right); split.setSizes([170,850,250])
         from PySide6.QtWidgets import QCheckBox
         self.auto_correct=QCheckBox('自动修正（仅唯一近似候选）'); self.auto_correct.setChecked(False)
         layout.addWidget(self.auto_correct)
         self.output=QTextEdit(); self.output.setPlaceholderText('识别结果'); layout.addWidget(self.output,1)
-        self.list.currentTextChanged.connect(self.preview_char); self.view.selected.connect(self.bind)
+        self.list.currentTextChanged.connect(self.preview_char); self.view.selected.connect(self.bind); self.refresh_samples()
         default = get_resource_path('data/dictionary/彝汉大词典.pdf')
         if default.is_file():
             self.open_doc(default)
@@ -114,17 +180,36 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self.update_nav(); QMessageBox.warning(self,'渲染失败',str(e))
     def select_mode(self):
-        self.view.enabled=not self.view.enabled; self.view.setFocus(); self.statusBar().showMessage('框选：拖动后按 Enter 绑定' if self.view.enabled else '已退出框选')
+        self.view.setFocus(); self.statusBar().showMessage('左键拖动框选，Enter 确认')
     def bind(self,box):
         if not self.doc: return
         c,ok=QInputDialog.getText(self,'绑定彝文','输入一个规范彝文字：')
         if not ok: return
         if c not in self.chars: QMessageBox.warning(self,'无效字符','请输入列表中的一个彝文字'); return
-        self.store.add(c,self.image.crop(box),self.page+1,box,str(self.doc.path)); self.preview_char(c); self.statusBar().showMessage('绑定成功')
+        self.store.add(c,self.image.crop(box),self.page+1,box,str(self.doc.path)); self.refresh_samples(); self.statusBar().showMessage('绑定成功')
+    def filter_chars(self,query):
+        q=query.strip().casefold()
+        for i in range(self.list.count()):
+            item=self.list.item(i); item.setHidden(q not in item.text().casefold())
+    def show_all_samples(self):
+        self.show_all=True; self.sample_search.clear(); self.refresh_samples()
     def preview_char(self,c):
-        self.sample=self.store.latest_sample(c)
-        if self.sample is None: self.preview.clear(); self.preview.setText('未绑定'); return
-        pm=pixmap(self.sample[0]); self.preview.setPixmap(pm.scaled(200,350,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        self.show_all=False; self.refresh_samples()
+    def refresh_samples(self,*args):
+        q=self.sample_search.text().strip().casefold()
+        char=self.list.currentItem().text() if self.list.currentItem() else None
+        self.samples.clear(); self.sample=None
+        for sid,c,page in self.store.samples(None if q or self.show_all else char):
+            label=f'{c}  第 {page} 页  #{sid}'
+            if q and q not in label.casefold(): continue
+            item=QListWidgetItem(label); item.setData(Qt.UserRole,sid)
+            sample=self.store.sample_by_id(sid)
+            if sample:
+                item.setIcon(QIcon(pixmap(sample[0])))
+            self.samples.addItem(item)
+        if self.samples.count(): self.samples.setCurrentRow(0)
+    def choose_sample(self,item,previous=None):
+        self.sample=self.store.sample_by_id(item.data(Qt.UserRole)) if item else None
     def enlarge_sample(self):
         if not self.sample: return
         dlg=QDialog(self); dlg.setWindowTitle('框选图片'); lay=QVBoxLayout(dlg)
@@ -149,6 +234,51 @@ class MainWindow(QMainWindow):
         self.worker.auto_correct=self.auto_correct.isChecked(); self.worker.page_done.connect(self.on_page); self.worker.error.connect(lambda s: QMessageBox.warning(self,'识别失败',s)); self.worker.start()
     def on_page(self,i,text):
         self.results.append((i,text)); self.output.append(f'第 {i+1} 页'); self.output.insertPlainText(text+'\n'); self.statusBar().showMessage(f'已识别第 {i+1} 页')
+    def export_word(self):
+        if not self.results:
+            QMessageBox.information(self,'Word','请先识别 PDF。'); return
+        if self.worker and self.worker.isRunning():
+            QMessageBox.information(self,'Word','请等待识别结束后导出。'); return
+        path,_=QFileDialog.getSaveFileName(self,'导出 Word','彝汉大词典.docx','Word (*.docx)')
+        if not path: return
+        try:
+            export_word(path, self.results, self.doc)
+            self.statusBar().showMessage('Word 已导出：'+path)
+        except Exception as e: QMessageBox.warning(self,'导出失败',str(e))
+    def search(self):
+        if self.search_worker and self.search_worker.isRunning(): return
+        if self.worker and self.worker.isRunning():
+            QMessageBox.information(self,'搜索','请等待当前识别完成。'); return
+        query,ok=QInputDialog.getText(self,'搜索','输入彝文、拼音或中文：')
+        if not ok or not query.strip(): return
+        query=query.strip(); q=query.casefold()
+        mode,ok=QInputDialog.getItem(self,'搜索范围','选择搜索范围：',['当前 OCR 结果','已框选的 PDF 页面'],0,False)
+        if not ok: return
+        if mode=='已框选的 PDF 页面':
+            if not self.doc: return
+            pages=[p-1 for p in self.store.source_pages(str(self.doc.path)) if 1<=p<=self.doc.count]
+            if not pages:
+                QMessageBox.information(self,'搜索','当前文档没有已框选的页面。'); return
+            self.search_hits=[]
+            self.search_worker=SearchWorker(str(self.doc.path),pages,query)
+            self.search_worker.found.connect(lambda p,t:self.search_hits.append((p,t)))
+            self.search_worker.error.connect(lambda e: QMessageBox.warning(self,'搜索失败',e))
+            self.search_worker.finished.connect(lambda:self.show_hits(self.search_hits,query))
+            self.statusBar().showMessage('正在识别已框选页面以搜索…'); self.search_worker.start(); return
+        self.show_hits([(p,t) for p,t in self.results if q in t.casefold()],query)
+    def show_hits(self,hits,query):
+        if not hits:
+            QMessageBox.information(self,'搜索','未找到匹配内容。'); return
+        q=query.casefold(); labels=[]
+        for p,t in hits:
+            at=t.casefold().find(q)
+            labels.append(f'第 {p+1} 页：'+t[max(0,at-25):at+len(q)+45].replace('\n',' '))
+        label,ok=QInputDialog.getItem(self,'搜索结果','选择页面：',labels,0,False)
+        if ok:
+            page,text=hits[labels.index(label)]
+            self.go_page(page)
+            self.statusBar().showMessage(f'第 {page+1} 页：'+text[:120].replace('\n',' '))
+            QMessageBox.information(self,'页面识别文本',text)
     def export(self,as_html):
         ext='html' if as_html else 'txt'; path,_=QFileDialog.getSaveFileName(self,'导出','result.'+ext,ext.upper()+' (*.'+ext+')')
         if not path: return
@@ -157,6 +287,8 @@ class MainWindow(QMainWindow):
         else: content='\n\n'.join(f'第 {i+1} 页\n{t}' for i,t in self.results)
         Path(path).write_text(content,encoding='utf8')
     def closeEvent(self,e):
+        if self.search_worker and self.search_worker.isRunning():
+            self.search_worker.requestInterruption(); e.ignore(); return
         if self.worker and self.worker.isRunning():
             self.worker.requestInterruption(); QMessageBox.information(self,'请稍候','当前页识别结束后再关闭软件。'); e.ignore(); return
         if self.doc: self.doc.close()

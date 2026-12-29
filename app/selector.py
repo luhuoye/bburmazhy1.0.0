@@ -1,66 +1,71 @@
-from PySide6.QtCore import Qt, QRectF, Signal
+from PySide6.QtCore import Qt, QRectF, Signal, QPointF
 from PySide6.QtGui import QPen, QColor, QPixmap, QImage
 from PySide6.QtWidgets import QGraphicsView, QGraphicsScene
 
 def pixmap(image):
-    im = image.convert('RGBA'); raw = im.tobytes('raw','RGBA')
-    return QPixmap.fromImage(QImage(raw, im.width, im.height, im.width*4, QImage.Format_RGBA8888).copy())
+    im=image.convert('RGBA'); raw=im.tobytes('raw','RGBA')
+    return QPixmap.fromImage(QImage(raw,im.width,im.height,im.width*4,QImage.Format_RGBA8888).copy())
 
 class BoxSelector(QGraphicsView):
-    selected = Signal(object)
+    selected=Signal(object)
     def __init__(self):
-        super().__init__(); self.setScene(QGraphicsScene(self)); self.image = None; self.enabled = False; self.start = None; self.rect_item = None
-        self.setAlignment(Qt.AlignCenter)
-        self.zoomed = False
-        self.setFocusPolicy(Qt.StrongFocus)
+        super().__init__(); self.setScene(QGraphicsScene(self)); self.image=None
+        self.start=None; self.rect_item=None; self.pan=None; self.zoomed=False
+        self.setAlignment(Qt.AlignCenter); self.setFocusPolicy(Qt.StrongFocus)
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
-        self.setMouseTracking(True)
-    def show_image(self, image):
-        self.scene().clear(); self.image = image; self.start = None; self.rect_item = None
+    def show_image(self,image):
+        self.scene().clear(); self.image=image; self.start=None; self.rect_item=None; self.pan=None
         self.scene().addPixmap(pixmap(image)); self.scene().setSceneRect(0,0,image.width,image.height)
-        self.zoomed = False
-        self.fit_page()
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        if self.image and not self.zoomed: self.fit_page()
+        self.zoomed=False; self.fit_page()
     def fit_page(self):
         if self.image:
-            self.resetTransform()
-            self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
-
-    def wheelEvent(self, e):
-        if not self.image:
-            return super().wheelEvent(e)
-        delta = e.angleDelta().y()
+            self.resetTransform(); self.fitInView(self.sceneRect(),Qt.KeepAspectRatio)
+    def resizeEvent(self,e):
+        super().resizeEvent(e)
+        if self.image and not self.zoomed: self.fit_page()
+    def wheelEvent(self,e):
+        if not self.image: return super().wheelEvent(e)
+        delta=e.angleDelta().y()
         if delta:
-            factor = 1.2 ** (delta / 120.0)
-            scale = self.transform().m11()
-            if 0.01 <= scale * factor <= 16:
-                self.zoomed = True
-                self.scale(factor, factor)
+            factor=1.2**(delta/120); scale=self.transform().m11()
+            if 0.001<=scale*factor<=16:
+                self.zoomed=True; self.scale(factor,factor)
         e.accept()
-
-    def point(self, e):
-        p = self.mapToScene(e.position().toPoint()); r = self.sceneRect()
-        return type(p)(max(r.left(),min(r.right(),p.x())), max(r.top(),min(r.bottom(),p.y())))
+    def point(self,e):
+        p=self.mapToScene(e.position().toPoint()); r=self.sceneRect()
+        return QPointF(max(r.left(),min(r.right(),p.x())),max(r.top(),min(r.bottom(),p.y())))
     def mousePressEvent(self,e):
-        if self.enabled and self.image and e.button()==Qt.LeftButton:
+        if self.image and e.button()==Qt.MiddleButton:
+            self.pan=e.position().toPoint(); self.setCursor(Qt.ClosedHandCursor); e.accept(); return
+        if self.image and e.button()==Qt.LeftButton:
             if self.rect_item: self.scene().removeItem(self.rect_item)
-            self.setFocus()
-            self.start = self.point(e); self.rect_item = self.scene().addRect(QRectF(self.start,self.start),QPen(QColor('red'),2)); return
+            self.setFocus(); self.start=self.point(e)
+            pen=QPen(QColor('red')); pen.setWidth(0); pen.setCosmetic(True)
+            self.rect_item=self.scene().addRect(QRectF(self.start,self.start),pen)
+            self.rect_item.setZValue(10); e.accept(); return
         super().mousePressEvent(e)
     def mouseMoveEvent(self,e):
+        if self.pan is not None:
+            p=e.position().toPoint(); d=p-self.pan; self.pan=p
+            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value()-d.x())
+            self.verticalScrollBar().setValue(self.verticalScrollBar().value()-d.y()); e.accept(); return
         if self.start is not None and self.rect_item:
-            self.rect_item.setRect(QRectF(self.start,self.point(e)).normalized()); return
+            self.rect_item.setRect(QRectF(self.start,self.point(e)).normalized()); e.accept(); return
         super().mouseMoveEvent(e)
     def mouseReleaseEvent(self,e):
-        if self.start is not None:
-            self.rect_item.setRect(QRectF(self.start,self.point(e)).normalized()); self.start = None; return
+        if e.button()==Qt.MiddleButton and self.pan is not None:
+            self.pan=None; self.unsetCursor(); e.accept(); return
+        if e.button()==Qt.LeftButton and self.start is not None:
+            self.rect_item.setRect(QRectF(self.start,self.point(e)).normalized()); self.start=None; e.accept(); return
         super().mouseReleaseEvent(e)
     def keyPressEvent(self,e):
-        if self.enabled and e.key() in (Qt.Key_Return,Qt.Key_Enter) and self.rect_item:
+        if e.key() in (Qt.Key_Return,Qt.Key_Enter) and self.rect_item:
             r=self.rect_item.rect().toAlignedRect().intersected(self.sceneRect().toAlignedRect())
-            if r.width()>0 and r.height()>0: self.selected.emit((r.x(),r.y(),r.x()+r.width(),r.y()+r.height()))
+            if r.width()>0 and r.height()>0:
+                self.selected.emit((r.x(),r.y(),r.x()+r.width(),r.y()+r.height()))
+                if self.rect_item: self.scene().removeItem(self.rect_item); self.rect_item=None
             return
+        if e.key()==Qt.Key_Escape and self.rect_item:
+            self.scene().removeItem(self.rect_item); self.rect_item=None; self.start=None; return
         super().keyPressEvent(e)

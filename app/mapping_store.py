@@ -22,3 +22,15 @@ class MappingStore:
     def missing(self, chars):
         present = {r[0] for r in self.db.execute('SELECT DISTINCT yi_char FROM samples')}
         return [c for c in chars if c not in present]
+
+    def source_pages(self, source):
+        return [r[0] for r in self.db.execute('SELECT DISTINCT source_page FROM samples WHERE source=? AND source_page IS NOT NULL ORDER BY source_page', (str(source),))]
+
+    def samples(self, char=None):
+        if char is None:
+            return self.db.execute('SELECT id,yi_char,source_page FROM samples ORDER BY id DESC').fetchall()
+        return self.db.execute('SELECT id,yi_char,source_page FROM samples WHERE yi_char=? ORDER BY id DESC',(char,)).fetchall()
+    def sample_by_id(self, sample_id):
+        row=self.db.execute('SELECT image_blob,source_page,bbox,source FROM samples WHERE id=?',(sample_id,)).fetchone()
+        if not row: return None
+        return (Image.open(io.BytesIO(row[0])).copy(),row[1],json.loads(row[2]),row[3])
