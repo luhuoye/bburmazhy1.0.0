@@ -34,3 +34,18 @@ class MappingStore:
         row=self.db.execute('SELECT image_blob,source_page,bbox,source FROM samples WHERE id=?',(sample_id,)).fetchone()
         if not row: return None
         return (Image.open(io.BytesIO(row[0])).copy(),row[1],json.loads(row[2]),row[3])
+
+    def counts(self):
+        return dict(self.db.execute("SELECT yi_char, COUNT(*) FROM samples GROUP BY yi_char"))
+
+    def page_boxes(self, source, page):
+        rows = self.db.execute('SELECT yi_char,bbox FROM samples WHERE source=? AND source_page=?', (str(source), page)).fetchall()
+        boxes = []
+        for char, raw in rows:
+            try:
+                box = json.loads(raw)
+                if len(box) == 4 and box[2] > box[0] and box[3] > box[1]:
+                    boxes.append((char, box))
+            except (TypeError, ValueError, IndexError):
+                continue
+        return boxes

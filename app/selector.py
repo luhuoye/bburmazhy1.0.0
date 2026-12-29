@@ -15,12 +15,27 @@ class BoxSelector(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.AnchorViewCenter)
     def show_image(self,image):
-        self.scene().clear(); self.image=image; self.start=None; self.rect_item=None; self.pan=None
-        self.scene().addPixmap(pixmap(image)); self.scene().setSceneRect(0,0,image.width,image.height)
+        self.scene().clear(); self.saved_items=[]; self.image=image; self.start=None; self.rect_item=None; self.pan=None
+        self.scene().addPixmap(pixmap(image)); self.image_rect=QRectF(0,0,image.width,image.height)
+        self.setSceneRect(self.image_rect.adjusted(-1000000,-1000000,1000000,1000000))
         self.zoomed=False; self.fit_page()
+    def show_saved_boxes(self, boxes):
+        for item in getattr(self, 'saved_items', []):
+            self.scene().removeItem(item)
+        self.saved_items = []
+        if not self.image: return
+        pen = QPen(QColor('#00b85a')); pen.setWidth(2); pen.setCosmetic(True)
+        for char, box in boxes:
+            x1,y1,x2,y2 = box
+            r = QRectF(x1,y1,x2-x1,y2-y1).intersected(self.image_rect)
+            if r.isEmpty(): continue
+            item = self.scene().addRect(r, pen)
+            item.setZValue(5); item.setToolTip(char + '（已框选）')
+            item.setAcceptedMouseButtons(Qt.NoButton)
+            self.saved_items.append(item)
     def fit_page(self):
         if self.image:
-            self.resetTransform(); self.fitInView(self.sceneRect(),Qt.KeepAspectRatio)
+            self.resetTransform(); self.fitInView(self.image_rect,Qt.KeepAspectRatio)
     def resizeEvent(self,e):
         super().resizeEvent(e)
         if self.image and not self.zoomed: self.fit_page()
@@ -33,7 +48,7 @@ class BoxSelector(QGraphicsView):
                 self.zoomed=True; self.scale(factor,factor)
         e.accept()
     def point(self,e):
-        p=self.mapToScene(e.position().toPoint()); r=self.sceneRect()
+        p=self.mapToScene(e.position().toPoint()); r=self.image_rect
         return QPointF(max(r.left(),min(r.right(),p.x())),max(r.top(),min(r.bottom(),p.y())))
     def mousePressEvent(self,e):
         if self.image and e.button()==Qt.MiddleButton:
@@ -59,9 +74,14 @@ class BoxSelector(QGraphicsView):
         if e.button()==Qt.LeftButton and self.start is not None:
             self.rect_item.setRect(QRectF(self.start,self.point(e)).normalized()); self.start=None; e.accept(); return
         super().mouseReleaseEvent(e)
+    def mouseDoubleClickEvent(self,e):
+        if self.image and e.button()==Qt.LeftButton:
+            if self.rect_item: self.scene().removeItem(self.rect_item); self.rect_item=None
+            self.start=None; self.zoomed=False; self.fit_page(); e.accept(); return
+        super().mouseDoubleClickEvent(e)
     def keyPressEvent(self,e):
         if e.key() in (Qt.Key_Return,Qt.Key_Enter) and self.rect_item:
-            r=self.rect_item.rect().toAlignedRect().intersected(self.sceneRect().toAlignedRect())
+            r=self.rect_item.rect().toAlignedRect().intersected(self.image_rect.toAlignedRect())
             if r.width()>0 and r.height()>0:
                 self.selected.emit((r.x(),r.y(),r.x()+r.width(),r.y()+r.height()))
                 if self.rect_item: self.scene().removeItem(self.rect_item); self.rect_item=None

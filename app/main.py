@@ -119,7 +119,7 @@ class SampleList(QListWidget):
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('bburmazhy 1.0.2'); self.resize(1250,800)
+        super().__init__(); self.setWindowTitle('bburmazhy 1.0.3'); self.resize(1250,800)
         self.search_worker=None; self.search_hits=[]; self.store=MappingStore(); self.doc=None; self.page=0; self.image=None; self.worker=None; self.results=[]
         self.chars=json.loads(get_resource_path('data/yi_chars_1165.json').read_text(encoding='utf8'))
         root=QWidget(); self.setCentralWidget(root); layout=QVBoxLayout(root); bar=QHBoxLayout(); layout.addLayout(bar)
@@ -132,6 +132,7 @@ class MainWindow(QMainWindow):
         left=QWidget(); ll=QVBoxLayout(left)
         self.char_search=QLineEdit(); self.char_search.setPlaceholderText('搜索彝文'); ll.addWidget(self.char_search)
         self.list=QListWidget(); self.list.addItems(self.chars); ll.addWidget(self.list); split.addWidget(left)
+        button("刷新",self.refresh_counts,ll)
         self.char_search.textChanged.connect(self.filter_chars)
         middle=QWidget(); ml=QVBoxLayout(middle); self.view=BoxSelector(); ml.addWidget(self.view)
         nav=QHBoxLayout(); ml.addLayout(nav); button('上一页',lambda:self.turn(-1),nav); button('下一页',lambda:self.turn(1),nav); self.page_label=QLabel(); nav.addWidget(self.page_label)
@@ -141,7 +142,7 @@ class MainWindow(QMainWindow):
         self.sample_search=QLineEdit(); self.sample_search.setPlaceholderText('搜索全部已框选图片'); rl.addWidget(self.sample_search)
         self.all_samples=QPushButton('显示全部图片'); rl.addWidget(self.all_samples); self.all_samples.clicked.connect(self.show_all_samples)
         self.show_all=False
-        self.samples=SampleList(); rl.addWidget(self.samples)
+        self.samples=SampleList(); self.samples.setIconSize(QSize(120,110)); rl.addWidget(self.samples)
         self.sample=None; self.samples.currentItemChanged.connect(self.choose_sample)
         self.samples.double_clicked.connect(self.enlarge_sample); self.samples.triple_clicked.connect(self.jump_sample)
         self.sample_search.textChanged.connect(self.refresh_samples)
@@ -150,7 +151,7 @@ class MainWindow(QMainWindow):
         self.auto_correct=QCheckBox('自动修正（仅唯一近似候选）'); self.auto_correct.setChecked(False)
         layout.addWidget(self.auto_correct)
         self.output=QTextEdit(); self.output.setPlaceholderText('识别结果'); layout.addWidget(self.output,1)
-        self.list.currentTextChanged.connect(self.preview_char); self.view.selected.connect(self.bind); self.refresh_samples()
+        self.list.currentItemChanged.connect(self.preview_char); self.view.selected.connect(self.bind); self.refresh_counts()
         default = get_resource_path('data/dictionary/彝汉大词典.pdf')
         if default.is_file():
             self.open_doc(default)
@@ -160,8 +161,11 @@ class MainWindow(QMainWindow):
         try:
             doc=Document(path); image=doc.render(0,300)
             if self.doc: self.doc.close()
-            self.doc=doc; self.page=0; self.image=image; self.view.show_image(image); self.update_nav()
+            self.doc=doc; self.page=0; self.image=image; self.view.show_image(image); self.show_saved_boxes(); self.update_nav()
         except Exception as e: self.statusBar().showMessage(str(e)); QMessageBox.warning(self,'打开失败',str(e))
+    def show_saved_boxes(self):
+        if self.doc:
+            self.view.show_saved_boxes(self.store.page_boxes(str(self.doc.path), self.page+1))
     def open_file(self):
         path,_=QFileDialog.getOpenFileName(self,'导入','', 'PDF/图片 (*.pdf *.png *.jpg *.jpeg *.bmp *.tif *.tiff)')
         if path: self.open_doc(path)
@@ -176,7 +180,7 @@ class MainWindow(QMainWindow):
     def go_page(self,p):
         if not self.doc or not 0<=p<self.doc.count or p==self.page: return
         try:
-            im=self.doc.render(p,300); self.page=p; self.image=im; self.view.show_image(im); self.update_nav()
+            im=self.doc.render(p,300); self.page=p; self.image=im; self.view.show_image(im); self.show_saved_boxes(); self.update_nav()
         except Exception as e:
             self.update_nav(); QMessageBox.warning(self,'渲染失败',str(e))
     def select_mode(self):
@@ -186,18 +190,28 @@ class MainWindow(QMainWindow):
         c,ok=QInputDialog.getText(self,'绑定彝文','输入一个规范彝文字：')
         if not ok: return
         if c not in self.chars: QMessageBox.warning(self,'无效字符','请输入列表中的一个彝文字'); return
-        self.store.add(c,self.image.crop(box),self.page+1,box,str(self.doc.path)); self.refresh_samples(); self.statusBar().showMessage('绑定成功')
+        self.store.add(c,self.image.crop(box),self.page+1,box,str(self.doc.path)); self.show_saved_boxes(); self.refresh_counts(); self.refresh_samples(); self.statusBar().showMessage('绑定成功')
+    def refresh_counts(self):
+        counts=self.store.counts()
+        self.list.blockSignals(True)
+        for i in range(self.list.count()):
+            item=self.list.item(i)
+            c=self.chars[i]
+            item.setData(Qt.UserRole,c); item.setText(f"{c}  ({counts.get(c,0)})")
+        self.list.blockSignals(False)
+        self.filter_chars(self.char_search.text())
+        self.refresh_samples()
     def filter_chars(self,query):
         q=query.strip().casefold()
         for i in range(self.list.count()):
-            item=self.list.item(i); item.setHidden(q not in item.text().casefold())
+            item=self.list.item(i); item.setHidden(q not in item.data(Qt.UserRole).casefold())
     def show_all_samples(self):
         self.show_all=True; self.sample_search.clear(); self.refresh_samples()
-    def preview_char(self,c):
+    def preview_char(self,c,previous=None):
         self.show_all=False; self.refresh_samples()
     def refresh_samples(self,*args):
         q=self.sample_search.text().strip().casefold()
-        char=self.list.currentItem().text() if self.list.currentItem() else None
+        char=self.list.currentItem().data(Qt.UserRole) if self.list.currentItem() else None
         self.samples.clear(); self.sample=None
         for sid,c,page in self.store.samples(None if q or self.show_all else char):
             label=f'{c}  第 {page} 页  #{sid}'
@@ -205,7 +219,13 @@ class MainWindow(QMainWindow):
             item=QListWidgetItem(label); item.setData(Qt.UserRole,sid)
             sample=self.store.sample_by_id(sid)
             if sample:
-                item.setIcon(QIcon(pixmap(sample[0])))
+                from PySide6.QtGui import QPixmap, QPainter, QPen, QColor, QFont
+                pm=pixmap(sample[0]).scaled(100,80,Qt.KeepAspectRatio,Qt.SmoothTransformation)
+                canvas=QPixmap(120,110); canvas.fill(Qt.white)
+                painter=QPainter(canvas); painter.drawPixmap((120-pm.width())//2,4,pm)
+                painter.setPen(QPen(QColor("#d03030"),1)); painter.drawRect(1,1,117,84)
+                painter.setPen(QColor("black")); painter.drawText(0,87,120,22,Qt.AlignCenter,c); painter.end()
+                item.setIcon(QIcon(canvas)); item.setSizeHint(QSize(150,120))
             self.samples.addItem(item)
         if self.samples.count(): self.samples.setCurrentRow(0)
     def choose_sample(self,item,previous=None):
