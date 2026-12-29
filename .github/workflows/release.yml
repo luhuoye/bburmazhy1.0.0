@@ -1,5 +1,6 @@
-name: Windows release
+name: Build Windows bburmazhy
 on:
+  workflow_dispatch:
   push:
     tags: ['v*']
 permissions:
@@ -7,6 +8,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,26 +18,42 @@ jobs:
           python-version: '3.11'
           architecture: x64
       - name: Install dependencies
+        shell: pwsh
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --upgrade pip setuptools wheel
+          if ($LASTEXITCODE -ne 0) { throw 'pip upgrade failed' }
           python -m pip install -r requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'dependency installation failed' }
           python -m pip check
+          if ($LASTEXITCODE -ne 0) { throw 'dependency conflict' }
       - name: Download model
         run: python scripts/download_model.py
-      - name: Extract dictionary volumes
-        run: python scripts/extract_dictionary.py
-      - name: Build
+      - name: Build Windows directory
         shell: pwsh
         run: ./scripts/build.ps1
-      - name: Archive
+      - name: Compress and split
         shell: pwsh
         run: |
-          7z a -tzip -mx=1 bburmazhy-Windows.zip ./dist/bburmazhy
+          $seven = 'C:\Program Files\7-Zip\7z.exe'
+          if (!(Test-Path $seven)) { throw '7-Zip missing' }
+          & $seven a -tzip -mx=1 -v1500m bburmazhy-Windows.zip ./dist/bburmazhy
           if ($LASTEXITCODE -ne 0) { throw 'archive failed' }
-      - name: Publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bburmazhy-Windows
+          path: bburmazhy-Windows.zip*
+          retention-days: 7
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: pwsh
         run: |
-          gh release create "$env:GITHUB_REF_NAME" bburmazhy-Windows.zip --title "$env:GITHUB_REF_NAME" --generate-notes
-          if ($LASTEXITCODE -ne 0) { throw 'release failed' }
+          $files = @(Get-ChildItem -File 'bburmazhy-Windows.zip*' | ForEach-Object { $_.FullName })
+          gh release view "$env:GITHUB_REF_NAME" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create "$env:GITHUB_REF_NAME" --title "$env:GITHUB_REF_NAME" --generate-notes
+            if ($LASTEXITCODE -ne 0) { throw 'release creation failed' }
+          }
+          gh release upload "$env:GITHUB_REF_NAME" @files --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'release upload failed' }
