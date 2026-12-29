@@ -1,0 +1,41 @@
+name: Windows release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip check
+      - name: Download model
+        run: python scripts/download_model.py
+      - name: Extract dictionary volumes
+        run: python scripts/extract_dictionary.py
+      - name: Build
+        shell: pwsh
+        run: ./scripts/build.ps1
+      - name: Archive
+        shell: pwsh
+        run: |
+          7z a -tzip -mx=1 bburmazhy-Windows.zip ./dist/bburmazhy
+          if ($LASTEXITCODE -ne 0) { throw 'archive failed' }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" bburmazhy-Windows.zip --title "$env:GITHUB_REF_NAME" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw 'release failed' }
