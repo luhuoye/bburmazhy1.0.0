@@ -15,6 +15,10 @@ class MappingStore:
     def latest(self, char):
         row = self.db.execute('SELECT image_blob FROM samples WHERE yi_char=? ORDER BY id DESC LIMIT 1',(char,)).fetchone()
         return Image.open(io.BytesIO(row[0])).copy() if row else None
+    def latest_sample(self, char):
+        row = self.db.execute('SELECT image_blob,source_page,bbox,source FROM samples WHERE yi_char=? ORDER BY id DESC LIMIT 1', (char,)).fetchone()
+        if not row: return None
+        return (Image.open(io.BytesIO(row[0])).copy(), row[1], json.loads(row[2]), row[3])
     def missing(self, chars):
         present = {r[0] for r in self.db.execute('SELECT DISTINCT yi_char FROM samples')}
         return [c for c in chars if c not in present]
