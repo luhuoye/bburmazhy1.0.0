@@ -16,7 +16,10 @@ def main():
         return
     archive = FOLDER / (NAME + '.zip')
     if not archive.is_file():
-        raise SystemExit('缺少 ' + str(archive))
+        if any(FOLDER.glob(NAME + '.z[0-9]*')):
+            raise SystemExit('发现分卷但缺少主 ZIP 文件')
+        print('No dictionary supplied; import PDF in the application.')
+        return
     parts = []
     for i in range(1, 12):
         candidates = [FOLDER / f'{NAME}.z{i:02d}', FOLDER / f'{NAME}.z{i}']
