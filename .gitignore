@@ -1,0 +1,12 @@
+__pycache__/
+*.spec
+build/
+dist/
+models/*
+!models/README.md
+*.zip
+.venv/
+
+!data/dictionary/*.zip
+!data/dictionary/*.z[0-9]*
+data/dictionary/*.pdf
