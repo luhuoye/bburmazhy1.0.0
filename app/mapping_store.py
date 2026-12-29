@@ -1,0 +1,20 @@
+import sqlite3, io, json
+from PIL import Image
+from .paths import data_dir
+
+class MappingStore:
+    def __init__(self):
+        self.db = sqlite3.connect(data_dir() / 'mapping.sqlite3')
+        self.db.execute('CREATE TABLE IF NOT EXISTS samples (id INTEGER PRIMARY KEY, yi_char TEXT NOT NULL, image_blob BLOB NOT NULL, source_page INTEGER, bbox TEXT, source TEXT)')
+        self.db.execute('CREATE INDEX IF NOT EXISTS idx_char ON samples(yi_char)')
+        self.db.commit()
+    def add(self, char, image, page, bbox, source):
+        buf = io.BytesIO(); image.save(buf, format='PNG')
+        with self.db:
+            self.db.execute('INSERT INTO samples(yi_char,image_blob,source_page,bbox,source) VALUES(?,?,?,?,?)', (char,buf.getvalue(),page,json.dumps(bbox),source))
+    def latest(self, char):
+        row = self.db.execute('SELECT image_blob FROM samples WHERE yi_char=? ORDER BY id DESC LIMIT 1',(char,)).fetchone()
+        return Image.open(io.BytesIO(row[0])).copy() if row else None
+    def missing(self, chars):
+        present = {r[0] for r in self.db.execute('SELECT DISTINCT yi_char FROM samples')}
+        return [c for c in chars if c not in present]

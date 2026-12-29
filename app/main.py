@@ -1,0 +1,103 @@
+import json, sys, html, traceback
+from pathlib import Path
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QHBoxLayout,QVBoxLayout,QListWidget,QLabel,QPushButton,QFileDialog,QInputDialog,QMessageBox,QTextEdit,QSplitter)
+from .paths import get_resource_path
+from .mapping_store import MappingStore
+from .document import Document
+from .selector import BoxSelector,pixmap
+from .ocr import NuosuOCR
+from .pinyin_check import PinyinChecker
+
+class Worker(QThread):
+    page_done=Signal(int,str)
+    error=Signal(str)
+    def __init__(self,path,count):
+        super().__init__(); self.path=path; self.count=count; self.auto_correct=False
+    def run(self):
+        doc=None
+        try:
+            doc=Document(self.path); engine=NuosuOCR(); checker=PinyinChecker()
+            for i in range(self.count):
+                if self.isInterruptionRequested(): break
+                image=doc.render(i,200)
+                raw=engine.recognize(image)
+                checked, notes=checker.check(raw, self.auto_correct)
+                self.page_done.emit(i, checked + ("\n\n【校验记录】\n" + "\n".join(notes) if notes else ""))
+        except Exception: self.error.emit(traceback.format_exc())
+        finally:
+            if doc: doc.close()
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__(); self.setWindowTitle('bburmazhy 1.0.0'); self.resize(1250,800)
+        self.store=MappingStore(); self.doc=None; self.page=0; self.image=None; self.worker=None; self.results=[]
+        self.chars=json.loads(get_resource_path('data/yi_chars_1165.json').read_text(encoding='utf8'))
+        root=QWidget(); self.setCentralWidget(root); layout=QVBoxLayout(root); bar=QHBoxLayout(); layout.addLayout(bar)
+        def button(text,fn,lay):
+            b=QPushButton(text); b.clicked.connect(fn); lay.addWidget(b); return b
+        button('框选',self.select_mode,bar); button('识别',self.recognize,bar); button('导入 PDF/图片',self.open_file,bar)
+        button('导出 TXT',lambda:self.export(False),bar); button('导出 HTML',lambda:self.export(True),bar)
+        split=QSplitter(); layout.addWidget(split,3)
+        self.list=QListWidget(); self.list.addItems(self.chars); split.addWidget(self.list)
+        middle=QWidget(); ml=QVBoxLayout(middle); self.view=BoxSelector(); ml.addWidget(self.view)
+        nav=QHBoxLayout(); ml.addLayout(nav); button('上一页',lambda:self.turn(-1),nav); button('下一页',lambda:self.turn(1),nav); self.page_label=QLabel(); nav.addWidget(self.page_label); split.addWidget(middle)
+        self.preview=QLabel('未绑定'); self.preview.setAlignment(Qt.AlignCenter); self.preview.setMinimumWidth(140); self.preview.setScaledContents(False); split.addWidget(self.preview); split.setSizes([140,850,220])
+        from PySide6.QtWidgets import QCheckBox
+        self.auto_correct=QCheckBox('自动修正（仅唯一近似候选）'); self.auto_correct.setChecked(False)
+        layout.addWidget(self.auto_correct)
+        self.output=QTextEdit(); self.output.setPlaceholderText('识别结果'); layout.addWidget(self.output,1)
+        self.list.currentTextChanged.connect(self.preview_char); self.view.selected.connect(self.bind)
+        self.open_doc(get_resource_path('data/dictionary/彝汉大词典.pdf'))
+    def open_doc(self,path):
+        try:
+            doc=Document(path); image=doc.render(0,300)
+            if self.doc: self.doc.close()
+            self.doc=doc; self.page=0; self.image=image; self.view.show_image(image); self.page_label.setText(f'1 / {doc.count}')
+        except Exception as e: self.statusBar().showMessage(str(e)); QMessageBox.warning(self,'打开失败',str(e))
+    def open_file(self):
+        path,_=QFileDialog.getOpenFileName(self,'导入','', 'PDF/图片 (*.pdf *.png *.jpg *.jpeg *.bmp *.tif *.tiff)')
+        if path: self.open_doc(path)
+    def turn(self,delta):
+        if not self.doc: return
+        p=self.page+delta
+        if 0<=p<self.doc.count:
+            try:
+                im=self.doc.render(p,300); self.page=p; self.image=im; self.view.show_image(im); self.page_label.setText(f'{p+1} / {self.doc.count}')
+            except Exception as e: QMessageBox.warning(self,'渲染失败',str(e))
+    def select_mode(self):
+        self.view.enabled=not self.view.enabled; self.view.setFocus(); self.statusBar().showMessage('框选：拖动后按 Enter 绑定' if self.view.enabled else '已退出框选')
+    def bind(self,box):
+        if not self.doc: return
+        c,ok=QInputDialog.getText(self,'绑定彝文','输入一个规范彝文字：')
+        if not ok: return
+        if c not in self.chars: QMessageBox.warning(self,'无效字符','请输入列表中的一个彝文字'); return
+        self.store.add(c,self.image.crop(box),self.page+1,box,str(self.doc.path)); self.preview_char(c); self.statusBar().showMessage('绑定成功')
+    def preview_char(self,c):
+        im=self.store.latest(c)
+        if im is None: self.preview.clear(); self.preview.setText('未绑定'); return
+        pm=pixmap(im); self.preview.setPixmap(pm.scaled(200,350,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+    def recognize(self):
+        if self.worker and self.worker.isRunning(): return
+        missing=self.store.missing(self.chars)
+        if missing: QMessageBox.warning(self,'缺少映射',f'缺少 {len(missing)} 字：\n'+ ' '.join(missing)); return
+        if not self.doc: return
+        self.results=[]; self.output.clear(); self.worker=Worker(str(self.doc.path),self.doc.count)
+        self.worker.auto_correct=self.auto_correct.isChecked(); self.worker.page_done.connect(self.on_page); self.worker.error.connect(lambda s: QMessageBox.warning(self,'识别失败',s)); self.worker.start()
+    def on_page(self,i,text):
+        self.results.append((i,text)); self.output.append(f'第 {i+1} 页'); self.output.insertPlainText(text+'\n'); self.statusBar().showMessage(f'已识别第 {i+1} 页')
+    def export(self,as_html):
+        ext='html' if as_html else 'txt'; path,_=QFileDialog.getSaveFileName(self,'导出','result.'+ext,ext.upper()+' (*.'+ext+')')
+        if not path: return
+        if as_html:
+            content='<!doctype html><meta charset="utf-8"><title>OCR</title>'+''.join(f'<h2>第 {i+1} 页</h2><pre style="white-space:pre-wrap">{html.escape(t)}</pre>' for i,t in self.results)
+        else: content='\n\n'.join(f'第 {i+1} 页\n{t}' for i,t in self.results)
+        Path(path).write_text(content,encoding='utf8')
+    def closeEvent(self,e):
+        if self.worker and self.worker.isRunning():
+            self.worker.requestInterruption(); QMessageBox.information(self,'请稍候','当前页识别结束后再关闭软件。'); e.ignore(); return
+        if self.doc: self.doc.close()
+        self.store.db.close(); e.accept()
+
+def main():
+    app=QApplication(sys.argv); w=MainWindow(); w.show(); sys.exit(app.exec())
