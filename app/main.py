@@ -48,7 +48,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.auto_correct)
         self.output=QTextEdit(); self.output.setPlaceholderText('识别结果'); layout.addWidget(self.output,1)
         self.list.currentTextChanged.connect(self.preview_char); self.view.selected.connect(self.bind)
-        self.open_doc(get_resource_path('data/dictionary/彝汉大词典.pdf'))
+        default = get_resource_path('data/dictionary/彝汉大词典.pdf')
+        if default.is_file():
+            self.open_doc(default)
+        else:
+            self.statusBar().showMessage('未内置词典，请点击“导入 PDF/图片”')
     def open_doc(self,path):
         try:
             doc=Document(path); image=doc.render(0,300)
