@@ -8,6 +8,8 @@ def pixmap(image):
 
 class BoxSelector(QGraphicsView):
     selected=Signal(object)
+    saved_double_clicked=Signal(object)
+    saved_context=Signal(object)
     def __init__(self):
         super().__init__(); self.setScene(QGraphicsScene(self)); self.image=None
         self.start=None; self.rect_item=None; self.pan=None; self.zoomed=False
@@ -30,7 +32,7 @@ class BoxSelector(QGraphicsView):
             r = QRectF(x1,y1,x2-x1,y2-y1).intersected(self.image_rect)
             if r.isEmpty(): continue
             item = self.scene().addRect(r, pen)
-            item.setZValue(5); item.setToolTip(char + '（已框选）')
+            item.setZValue(5); item.setToolTip(char + '（已框选）'); item.sample_box=tuple(box)
             item.setAcceptedMouseButtons(Qt.NoButton)
             self.saved_items.append(item)
     def fit_page(self):
@@ -50,7 +52,7 @@ class BoxSelector(QGraphicsView):
     def point(self,e):
         p=self.mapToScene(e.position().toPoint()); r=self.image_rect
         return QPointF(max(r.left(),min(r.right(),p.x())),max(r.top(),min(r.bottom(),p.y())))
-    def mousePressEvent(self,e):
+    def _normal_press(self,e):
         if self.image and e.button()==Qt.MiddleButton:
             self.pan=e.position().toPoint(); self.setCursor(Qt.ClosedHandCursor); e.accept(); return
         if self.image and e.button()==Qt.LeftButton:
@@ -74,7 +76,22 @@ class BoxSelector(QGraphicsView):
         if e.button()==Qt.LeftButton and self.start is not None:
             self.rect_item.setRect(QRectF(self.start,self.point(e)).normalized()); self.start=None; e.accept(); return
         super().mouseReleaseEvent(e)
+    def saved_box_at(self,e):
+        pos=self.mapToScene(e.position().toPoint())
+        for item in reversed(getattr(self,'saved_items',[])):
+            if item.rect().contains(pos): return item.sample_box
+        return None
+    def mousePressEvent(self,e):
+        if self.image and e.button()==Qt.RightButton:
+            box=self.saved_box_at(e)
+            if box is not None:
+                self.saved_context.emit(box); e.accept(); return
+        return self._normal_press(e)
     def mouseDoubleClickEvent(self,e):
+        if self.image and e.button()==Qt.RightButton:
+            box=self.saved_box_at(e)
+            if box is not None: self.saved_double_clicked.emit(box)
+            e.accept(); return
         if self.image and e.button()==Qt.LeftButton:
             if self.rect_item: self.scene().removeItem(self.rect_item); self.rect_item=None
             self.start=None; self.zoomed=False; self.fit_page(); e.accept(); return

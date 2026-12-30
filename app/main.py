@@ -93,11 +93,17 @@ class SampleList(QListWidget):
     double_clicked=Signal()
     triple_clicked=Signal()
     right_double_clicked=Signal(int)
+    right_clicked=Signal(int)
     def __init__(self):
         super().__init__(); self.click_count=0; self.last_id=None
         self.timer=QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self.finish)
         self.setIconSize(QSize(96,72))
     def mousePressEvent(self,e):
+        if e.button()==Qt.RightButton:
+            item=self.itemAt(e.position().toPoint())
+            if item:
+                self.setCurrentItem(item); self.right_clicked.emit(int(item.data(Qt.UserRole)))
+            e.accept(); return
         if e.button()==Qt.LeftButton:
             item=self.itemAt(e.position().toPoint())
             sid=item.data(Qt.UserRole) if item else None
@@ -126,7 +132,7 @@ class SampleList(QListWidget):
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('bburmazhy 1.0.5'); self.resize(1250,800)
+        super().__init__(); self.setWindowTitle('bburmazhy 1.0.6'); self.resize(1250,800)
         self.search_worker=None; self.search_hits=[]; self.store=MappingStore(); self.doc=None; self.page=0; self.image=None; self.worker=None; self.results=[]
         self.chars=json.loads(get_resource_path('data/yi_chars_1165.json').read_text(encoding='utf8'))
         root=QWidget(); self.setCentralWidget(root); layout=QVBoxLayout(root); bar=QHBoxLayout(); layout.addLayout(bar)
@@ -177,6 +183,15 @@ class MainWindow(QMainWindow):
         self.samples.double_clicked.connect(self.enlarge_sample)
         self.return_location=None; self.jump_sample_id=None
         self.samples.right_double_clicked.connect(self.toggle_sample_jump)
+        self.samples.right_clicked.connect(self.sample_menu)
+        from PySide6.QtWidgets import QStackedWidget
+        self.sample_stack=QStackedWidget(); rl.removeWidget(self.samples)
+        self.sample_stack.addWidget(self.samples)
+        self.box_preview=QLabel(); self.box_preview.setAlignment(Qt.AlignCenter)
+        self.sample_stack.addWidget(self.box_preview); rl.addWidget(self.sample_stack)
+        self.preview_key=None
+        self.view.saved_double_clicked.connect(self.preview_box)
+        self.view.saved_context.connect(self.box_menu)
         self.sample_search.textChanged.connect(self.refresh_samples)
         split.addWidget(right); split.setSizes([170,850,250])
         from PySide6.QtWidgets import QCheckBox
@@ -371,6 +386,51 @@ class MainWindow(QMainWindow):
         if not self.doc or self.doc.path != Path(source).resolve(): return
         self.go_page(page-1)
         self.statusBar().showMessage(f'已跳转到第 {page} 页，框选坐标：{bbox}')
+    def sample_menu(self,sid):
+        from PySide6.QtWidgets import QMenu
+        sample=self.store.sample_by_id(sid)
+        if not sample: return
+        row=next((r for r in self.store.samples() if r[0]==sid),None)
+        if not row: return
+        menu=QMenu(self); edit=menu.addAction('修改对应文字'); delete=menu.addAction('删除图片'); export=menu.addAction('导出 PNG')
+        action=menu.exec(self.samples.cursor().pos())
+        if action==edit:
+            c,ok=QInputDialog.getText(self,'修改对应文字','输入彝文或其他语言文字：',text=row[1])
+            if ok and c.strip(): self.store.update_char(sid,c.strip()); self.refresh_counts()
+        elif action==delete:
+            if QMessageBox.question(self,'删除图片','确定删除这张已框选图片？')==QMessageBox.Yes:
+                self.store.delete_sample(sid); self.show_saved_boxes(); self.refresh_counts()
+        elif action==export: self.export_sample(sid,row[1])
+    def export_sample(self,sid,char):
+        sample=self.store.sample_by_id(sid)
+        if sample: self.save_crop(sample[0],char)
+    def save_crop(self,image,char):
+        import re
+        safe=re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', char).strip(' .') or '文字'
+        folder=QFileDialog.getExistingDirectory(self,'选择 PNG 导出文件夹')
+        if not folder: return
+        n=1
+        while (Path(folder)/f'{safe}{n}.png').exists(): n+=1
+        path=Path(folder)/f'{safe}{n}.png'
+        try: image.save(path,'PNG'); self.statusBar().showMessage(f'已导出：{path}')
+        except Exception as e: QMessageBox.warning(self,'导出失败',str(e))
+    def preview_box(self,box):
+        key=(str(self.doc.path),self.page+1,tuple(box)) if self.doc else None
+        if key==self.preview_key:
+            self.sample_stack.setCurrentWidget(self.samples); self.preview_key=None; return
+        if not self.doc: return
+        pm=pixmap(self.image.crop(box))
+        self.box_preview.setPixmap(pm.scaled(max(120,self.sample_stack.width()),max(120,self.sample_stack.height()),Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        self.sample_stack.setCurrentWidget(self.box_preview); self.preview_key=key
+    def box_menu(self,box):
+        from PySide6.QtWidgets import QMenu
+        if not self.doc: return
+        sid=self.store.sample_at_box(str(self.doc.path),self.page+1,box)
+        if sid is None: return
+        row=next((r for r in self.store.samples() if r[0]==sid),None)
+        if not row: return
+        menu=QMenu(self); action=menu.addAction('导出框选区域为 PNG')
+        if menu.exec(self.view.cursor().pos())==action: self.export_sample(sid,row[1])
     def recognize(self):
         if self.worker and self.worker.isRunning(): return
         missing=self.store.missing(self.chars)

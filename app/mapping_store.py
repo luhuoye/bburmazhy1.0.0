@@ -49,3 +49,19 @@ class MappingStore:
             except (TypeError, ValueError, IndexError):
                 continue
         return boxes
+
+    def update_char(self, sample_id, char):
+        with self.db:
+            self.db.execute('UPDATE samples SET yi_char=? WHERE id=?', (char, sample_id))
+
+    def delete_sample(self, sample_id):
+        with self.db:
+            self.db.execute('DELETE FROM samples WHERE id=?', (sample_id,))
+
+    def sample_at_box(self, source, page, bbox):
+        rows=self.db.execute('SELECT id,bbox FROM samples WHERE source=? AND source_page=? ORDER BY id DESC', (str(source),page)).fetchall()
+        for sid, raw in rows:
+            try:
+                if tuple(json.loads(raw)) == tuple(bbox): return sid
+            except (TypeError, ValueError): pass
+        return None
