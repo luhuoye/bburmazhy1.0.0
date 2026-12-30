@@ -1,8 +1,8 @@
 import json, sys, html, traceback
 from pathlib import Path
 from PySide6.QtCore import Qt, QThread, Signal, QTimer, QSize
-from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QHBoxLayout,QVBoxLayout,QListWidget,QLabel,QPushButton,QFileDialog,QInputDialog,QMessageBox,QTextEdit,QSplitter,QSlider,QDialog,QLineEdit,QListWidgetItem,QToolTip)
+from PySide6.QtGui import QIcon, QColor, QBrush
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QHBoxLayout,QVBoxLayout,QListWidget,QLabel,QPushButton,QFileDialog,QInputDialog,QMessageBox,QTextEdit,QSplitter,QSlider,QDialog,QLineEdit,QListWidgetItem,QToolTip,QComboBox,QSpinBox)
 from .paths import get_resource_path
 from .mapping_store import MappingStore
 from .document import Document
@@ -92,6 +92,7 @@ class PageSlider(QSlider):
 class SampleList(QListWidget):
     double_clicked=Signal()
     triple_clicked=Signal()
+    right_double_clicked=Signal(int)
     def __init__(self):
         super().__init__(); self.click_count=0; self.last_id=None
         self.timer=QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self.finish)
@@ -109,6 +110,12 @@ class SampleList(QListWidget):
                 self.timer.stop(); self.click_count=0; self.triple_clicked.emit()
         super().mousePressEvent(e)
     def mouseDoubleClickEvent(self,e):
+        if e.button()==Qt.RightButton:
+            item=self.itemAt(e.position().toPoint())
+            if item:
+                self.setCurrentItem(item)
+                self.right_double_clicked.emit(int(item.data(Qt.UserRole)))
+            e.accept(); return
         if e.button()==Qt.LeftButton:
             # Qt delivers the second press as a double-click event.
             self.click_count=2; self.timer.start(QApplication.doubleClickInterval())
@@ -119,7 +126,7 @@ class SampleList(QListWidget):
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('bburmazhy 1.0.3'); self.resize(1250,800)
+        super().__init__(); self.setWindowTitle('bburmazhy 1.0.4'); self.resize(1250,800)
         self.search_worker=None; self.search_hits=[]; self.store=MappingStore(); self.doc=None; self.page=0; self.image=None; self.worker=None; self.results=[]
         self.chars=json.loads(get_resource_path('data/yi_chars_1165.json').read_text(encoding='utf8'))
         root=QWidget(); self.setCentralWidget(root); layout=QVBoxLayout(root); bar=QHBoxLayout(); layout.addLayout(bar)
@@ -131,11 +138,31 @@ class MainWindow(QMainWindow):
         split=QSplitter(); layout.addWidget(split,3)
         left=QWidget(); ll=QVBoxLayout(left)
         self.char_search=QLineEdit(); self.char_search.setPlaceholderText('搜索彝文'); ll.addWidget(self.char_search)
-        self.list=QListWidget(); self.list.addItems(self.chars); ll.addWidget(self.list); split.addWidget(left)
+        self.pinyin=json.loads(get_resource_path('data/yi_pinyin.json').read_text(encoding='utf8'))
+        self.sort_mode=QComboBox(); self.sort_mode.addItems(['默认顺序','数量排序','拼音排序']); ll.addWidget(self.sort_mode)
+        self.sort_order=QComboBox(); self.sort_order.addItems(['正序','倒序']); ll.addWidget(self.sort_order)
+        self.color_filter=QComboBox(); self.color_filter.addItems(['全部颜色','黑色','白色','绿色','蓝色','紫色','红色','粉色']); ll.addWidget(self.color_filter)
+        self.list=QListWidget(); ll.addWidget(self.list)
+        self.sort_mode.currentIndexChanged.connect(self.refresh_counts)
+        self.sort_order.currentIndexChanged.connect(self.refresh_counts)
+        self.color_filter.currentIndexChanged.connect(self.filter_chars); split.addWidget(left)
         button("刷新",self.refresh_counts,ll)
         self.char_search.textChanged.connect(self.filter_chars)
         middle=QWidget(); ml=QVBoxLayout(middle); self.view=BoxSelector(); ml.addWidget(self.view)
         nav=QHBoxLayout(); ml.addLayout(nav); button('上一页',lambda:self.turn(-1),nav); button('下一页',lambda:self.turn(1),nav); self.page_label=QLabel(); nav.addWidget(self.page_label)
+        offset_row=QHBoxLayout(); ml.addLayout(offset_row)
+        offset_row.addWidget(QLabel('前置页 A'))
+        self.offset=QSpinBox(); self.offset.setRange(0,1000000); self.offset.setValue(0); offset_row.addWidget(self.offset)
+        offset_row.addWidget(QLabel('+ 正文页 B'))
+        self.body_page=QSpinBox(); self.body_page.setRange(1,1000000); offset_row.addWidget(self.body_page)
+        self.pdf_page_label=QLabel('= PDF 页 C'); offset_row.addWidget(self.pdf_page_label)
+        button('跳转',self.jump_body,offset_row)
+        button('设为默认',self.save_offset,offset_row)
+        from PySide6.QtCore import QSettings
+        self.settings=QSettings('bburmazhy','bburmazhy')
+        self.offset.setValue(int(self.settings.value('page_offset',0)))
+        self.offset.valueChanged.connect(self.update_page_calc)
+        self.body_page.valueChanged.connect(self.update_page_calc)
         self.slider=PageSlider(); self.slider.setRange(0,0); self.slider.setTracking(False)
         nav.addWidget(self.slider,1); self.slider.valueChanged.connect(self.go_page); split.addWidget(middle)
         right=QWidget(); rl=QVBoxLayout(right)
@@ -144,7 +171,9 @@ class MainWindow(QMainWindow):
         self.show_all=False
         self.samples=SampleList(); self.samples.setIconSize(QSize(120,110)); rl.addWidget(self.samples)
         self.sample=None; self.samples.currentItemChanged.connect(self.choose_sample)
-        self.samples.double_clicked.connect(self.enlarge_sample); self.samples.triple_clicked.connect(self.jump_sample)
+        self.samples.double_clicked.connect(self.enlarge_sample)
+        self.return_location=None; self.jump_sample_id=None
+        self.samples.right_double_clicked.connect(self.toggle_sample_jump)
         self.sample_search.textChanged.connect(self.refresh_samples)
         split.addWidget(right); split.setSizes([170,850,250])
         from PySide6.QtWidgets import QCheckBox
@@ -175,6 +204,20 @@ class MainWindow(QMainWindow):
         self.slider.setRange(0, max(0,self.doc.count-1)); self.slider.setValue(self.page)
         self.slider.setEnabled(self.doc.count > 1); self.slider.blockSignals(False)
         self.page_label.setText(f'{self.page+1} / {self.doc.count}')
+        self.body_page.blockSignals(True)
+        self.body_page.setValue(max(1,self.page+1-self.offset.value()))
+        self.body_page.blockSignals(False); self.update_page_calc()
+    def update_page_calc(self,*args):
+        self.pdf_page_label.setText('= '+str(self.offset.value()+self.body_page.value())+' (PDF)')
+    def save_offset(self):
+        self.settings.setValue('page_offset',self.offset.value())
+        self.statusBar().showMessage('前置页数默认值已保存')
+    def jump_body(self):
+        if not self.doc: return
+        p=self.offset.value()+self.body_page.value()
+        if not 1<=p<=self.doc.count:
+            QMessageBox.warning(self,'页码无效',f'PDF 页码 {p} 超出 1–{self.doc.count}。'); return
+        self.go_page(p-1)
     def turn(self,delta):
         self.go_page(self.page+delta)
     def go_page(self,p):
@@ -191,20 +234,58 @@ class MainWindow(QMainWindow):
         if not ok: return
         if c not in self.chars: QMessageBox.warning(self,'无效字符','请输入列表中的一个彝文字'); return
         self.store.add(c,self.image.crop(box),self.page+1,box,str(self.doc.path)); self.show_saved_boxes(); self.refresh_counts(); self.refresh_samples(); self.statusBar().showMessage('绑定成功')
-    def refresh_counts(self):
+    @staticmethod
+    def count_color(n):
+        if n==0: return '黑色','#000000'
+        if n<=10: return '白色','#FFFFFF'
+        if n<=50: return '绿色','#008000'
+        if n<=200: return '蓝色','#0000FF'
+        if n<=500: return '紫色','#800080'
+        if n<=1000: return '红色','#FF0000'
+        return '粉色','#FFC0CB'
+    def pinyin_key(self,c):
+        initials="b p bb nb hm m f v d t dd nd hn n hl l g k gg mg hx ng h w z c zz nz s ss zh ch rr nr sh r j q jj nj ny x y".split()
+        vowels="i ie a uo o e u ur y yr".split()
+        s=self.pinyin.get(c,'').lower()
+        tone=3
+        if s and s[-1] in 'txp':
+            tone={'t':1,'x':2,'p':4}[s[-1]]; s=s[:-1]
+        for i,initial in sorted(enumerate(initials),key=lambda x:-len(x[1])):
+            if s.startswith(initial) and s[len(initial):] in vowels:
+                return (i+1,vowels.index(s[len(initial):]),tone,ord(c))
+        if s in vowels: return (0,vowels.index(s),tone,ord(c))
+        return (999,999,tone,ord(c))
+    def refresh_counts(self,*args):
         counts=self.store.counts()
-        self.list.blockSignals(True)
-        for i in range(self.list.count()):
-            item=self.list.item(i)
-            c=self.chars[i]
-            item.setData(Qt.UserRole,c); item.setText(f"{c}  ({counts.get(c,0)})")
+        current=self.list.currentItem()
+        selected=current.data(Qt.UserRole) if current else None
+        mode=self.sort_mode.currentIndex()
+        if mode==1: key=lambda c:(counts.get(c,0),ord(c))
+        elif mode==2: key=self.pinyin_key
+        else: key=lambda c:ord(c)
+        ordered=sorted(self.chars,key=key,reverse=self.sort_order.currentIndex()==1)
+        self.list.blockSignals(True); self.list.clear()
+        for c in ordered:
+            n=counts.get(c,0); name,hexcolor=self.count_color(n)
+            item=QListWidgetItem(f'{c}  ({n})  {self.pinyin.get(c,"")}')
+            item.setData(Qt.UserRole,c); item.setData(Qt.UserRole+1,name)
+            item.setForeground(QBrush(QColor(hexcolor)))
+            # Keep black and white readable in both light and dark themes.
+            if name=='黑色': item.setBackground(QBrush(QColor('#FFFFFF')))
+            elif name=='白色': item.setBackground(QBrush(QColor('#555555')))
+            else: item.setBackground(QBrush(QColor('#FFFFFF')))
+            item.setToolTip(f'{self.pinyin.get(c,"")} | {name} | {n} 个')
+            self.list.addItem(item)
+            if c==selected: self.list.setCurrentItem(item)
         self.list.blockSignals(False)
-        self.filter_chars(self.char_search.text())
-        self.refresh_samples()
-    def filter_chars(self,query):
-        q=query.strip().casefold()
+        self.filter_chars(self.char_search.text()); self.refresh_samples()
+    def filter_chars(self,*args):
+        q=self.char_search.text().strip().casefold()
+        color=self.color_filter.currentText()
         for i in range(self.list.count()):
-            item=self.list.item(i); item.setHidden(q not in item.data(Qt.UserRole).casefold())
+            item=self.list.item(i); c=item.data(Qt.UserRole)
+            item.setHidden((q not in c.casefold() and q not in self.pinyin.get(c,'').casefold()) or
+                           (color!='全部颜色' and item.data(Qt.UserRole+1)!=color))
     def show_all_samples(self):
         self.show_all=True; self.sample_search.clear(); self.refresh_samples()
     def preview_char(self,c,previous=None):
@@ -235,6 +316,25 @@ class MainWindow(QMainWindow):
         dlg=QDialog(self); dlg.setWindowTitle('框选图片'); lay=QVBoxLayout(dlg)
         label=QLabel(); label.setAlignment(Qt.AlignCenter)
         pm=pixmap(self.sample[0]); label.setPixmap(pm.scaled(800,650,Qt.KeepAspectRatio,Qt.SmoothTransformation)); lay.addWidget(label); dlg.exec()
+    def toggle_sample_jump(self,sid):
+        if self.jump_sample_id==sid and self.return_location:
+            source,page=self.return_location
+            self.return_location=None; self.jump_sample_id=None
+            if source and Path(source).is_file():
+                if not self.doc or str(self.doc.path)!=source: self.open_doc(source)
+                if self.doc and str(self.doc.path)==source: self.go_page(page)
+            return
+        sample=self.store.sample_by_id(sid)
+        if not sample: return
+        old=(str(self.doc.path),self.page) if self.doc else None
+        _,page,bbox,source=sample
+        if not source or not Path(source).is_file():
+            QMessageBox.warning(self,'无法跳转','原始文件不存在，请重新导入。'); return
+        if not self.doc or str(self.doc.path)!=source: self.open_doc(source)
+        if not self.doc or str(self.doc.path)!=source or not 1<=page<=self.doc.count: return
+        self.go_page(page-1)
+        self.return_location=old; self.jump_sample_id=sid
+        self.statusBar().showMessage(f'已跳转 PDF 第 {page} 页；再次右键双击同一图片返回。')
     def jump_sample(self):
         if not self.sample: return
         _,page,bbox,source=self.sample
