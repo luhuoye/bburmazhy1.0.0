@@ -166,3 +166,12 @@ GitHub 普通 Git 单文件限制 100 MiB；分卷仍超限时使用 Git LFS（�
 - 识别引擎改为本地 Qwen2.5-VL-3B-Instruct（模型权重约 8 GB，另需运行库和运行内存）。GitHub Actions 构建时下载模型并打包；源码 ZIP 不包含权重。CPU 使用 float32，需较大内存，速度可能较慢；有可用 CUDA 时使用半精度。
 - 识别中文、拉丁字母和符号时使用多模态模型；将已标注的彝文图片作为视觉参考输入模型。每页最多传入 32 张参考图（按最近标注顺序），并非专门训练的彝文识别模型，不能保证准确识别所有彝文；其余标注仍保存在数据库中。模型识别结果需要人工核对。
 - 原识别报错的具体原因需要错误日志确认；本版替换原 Paddle 推理路径，失败时仍显示异常堆栈。Windows/GitHub 实际运行需另行验证。
+
+
+## 1.0.8 识别错误修复（版本不变）
+
+- 修复 AutoVideoProcessor requires the Torchvision library 的依赖缺失问题。
+- 固定 PyTorch 2.6.0、torchvision 0.21.0、Transformers 4.51.3；Windows 构建先安装匹配的 CPU 轮子。
+- PyInstaller 显式收集 torchvision 及其元数据。
+- 构建前检查视觉依赖；仍需重新运行 GitHub Actions 并使用新构建的完整软件包，旧 EXE 不会自动修复。
+- 此构建默认使用 CPU 版 PyTorch；模型加载及逐页识别仍需足够内存。未在 Windows 上实测。

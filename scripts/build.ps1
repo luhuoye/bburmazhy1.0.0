@@ -8,9 +8,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Dictionary extraction failed' }
 $opts = @('--noconfirm','--clean','--onedir','--name','bburmazhy','--windowed',
  '--icon','assets/app.ico','--version-file','assets/version_info.txt',
  '--add-data','assets;assets','--add-data','models;models','--add-data','data;data',
- '--collect-all','transformers','--collect-all','torch','--collect-all','accelerate',
+ '--collect-all','transformers','--collect-all','torch','--collect-all','torchvision','--collect-all','accelerate',
  '--collect-all','pdfpainter','--collect-all','pdfsieve',
- '--copy-metadata','transformers','--copy-metadata','torch',
+ '--copy-metadata','transformers','--copy-metadata','torch','--copy-metadata','torchvision',
  '--hidden-import','transformers.models.qwen2_5_vl.modeling_qwen2_5_vl','main.py')
 python -m PyInstaller @opts
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
