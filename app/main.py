@@ -126,7 +126,7 @@ class SampleList(QListWidget):
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('bburmazhy 1.0.4'); self.resize(1250,800)
+        super().__init__(); self.setWindowTitle('bburmazhy 1.0.5'); self.resize(1250,800)
         self.search_worker=None; self.search_hits=[]; self.store=MappingStore(); self.doc=None; self.page=0; self.image=None; self.worker=None; self.results=[]
         self.chars=json.loads(get_resource_path('data/yi_chars_1165.json').read_text(encoding='utf8'))
         root=QWidget(); self.setCentralWidget(root); layout=QVBoxLayout(root); bar=QHBoxLayout(); layout.addLayout(bar)
@@ -163,6 +163,9 @@ class MainWindow(QMainWindow):
         self.offset.setValue(int(self.settings.value('page_offset',0)))
         self.offset.valueChanged.connect(self.update_page_calc)
         self.body_page.valueChanged.connect(self.update_page_calc)
+        self.body_page.editingFinished.connect(self.jump_body)
+        self.offset.lineEdit().returnPressed.connect(self.jump_body)
+        self.body_page.lineEdit().returnPressed.connect(self.jump_body)
         self.slider=PageSlider(); self.slider.setRange(0,0); self.slider.setTracking(False)
         nav.addWidget(self.slider,1); self.slider.valueChanged.connect(self.go_page); split.addWidget(middle)
         right=QWidget(); rl=QVBoxLayout(right)
@@ -230,10 +233,35 @@ class MainWindow(QMainWindow):
         self.view.setFocus(); self.statusBar().showMessage('左键拖动框选，Enter 确认')
     def bind(self,box):
         if not self.doc: return
-        c,ok=QInputDialog.getText(self,'绑定彝文','输入一个规范彝文字：')
-        if not ok: return
-        if c not in self.chars: QMessageBox.warning(self,'无效字符','请输入列表中的一个彝文字'); return
-        self.store.add(c,self.image.crop(box),self.page+1,box,str(self.doc.path)); self.show_saved_boxes(); self.refresh_counts(); self.refresh_samples(); self.statusBar().showMessage('绑定成功')
+        c,ok=QInputDialog.getText(self,'绑定文字','输入彝文或其他语言文字：')
+        c=c.strip()
+        if not ok or not c: return
+        self.store.add(c,self.image.crop(box),self.page+1,box,str(self.doc.path))
+        self.show_saved_boxes(); self.update_bound_count(c)
+        self.statusBar().showMessage('绑定成功')
+    def update_bound_count(self,c):
+        # Update in place: do not re-sort or scroll while collecting samples.
+        counts=self.store.counts(); n=counts.get(c,0)
+        name,color=self.count_color(n)
+        for i in range(self.list.count()):
+            item=self.list.item(i)
+            if item.data(Qt.UserRole)==c:
+                self.paint_char_item(item,c,n,name,color)
+                self.apply_item_filter(item)
+                break
+        else:
+            item=QListWidgetItem(); item.setData(Qt.UserRole,c)
+            self.paint_char_item(item,c,n,name,color)
+            self.list.addItem(item); self.apply_item_filter(item)
+        self.refresh_samples()
+    def paint_char_item(self,item,c,n,name,color):
+        item.setText(f'{c}  ({n})  {self.pinyin.get(c,"")}')
+        item.setData(Qt.UserRole+1,name)
+        # Fill the entire row; keep text readable on every background.
+        bg={'黑色':'#000000','白色':'#FFFFFF','绿色':'#62E887','蓝色':'#67B5FF','紫色':'#D69AFF','红色':'#FF7777','粉色':'#FFC0CB'}[name]
+        item.setBackground(QBrush(QColor(bg)))
+        item.setForeground(QBrush(QColor('#FFFFFF' if name=='黑色' else '#000000')))
+        item.setToolTip(f'{self.pinyin.get(c,"")} | {name} | {n} 个')
     @staticmethod
     def count_color(n):
         if n==0: return '黑色','#000000'
@@ -259,33 +287,31 @@ class MainWindow(QMainWindow):
         counts=self.store.counts()
         current=self.list.currentItem()
         selected=current.data(Qt.UserRole) if current else None
+        scroll=self.list.verticalScrollBar().value()
         mode=self.sort_mode.currentIndex()
         if mode==1: key=lambda c:(counts.get(c,0),ord(c))
         elif mode==2: key=self.pinyin_key
         else: key=lambda c:ord(c)
         ordered=sorted(self.chars,key=key,reverse=self.sort_order.currentIndex()==1)
+        # Non-standard entries always follow all 1165 Yi characters.
+        others=sorted((c for c in counts if c not in set(self.chars)),key=str.casefold,
+                      reverse=self.sort_order.currentIndex()==1)
         self.list.blockSignals(True); self.list.clear()
-        for c in ordered:
-            n=counts.get(c,0); name,hexcolor=self.count_color(n)
-            item=QListWidgetItem(f'{c}  ({n})  {self.pinyin.get(c,"")}')
-            item.setData(Qt.UserRole,c); item.setData(Qt.UserRole+1,name)
-            item.setForeground(QBrush(QColor(hexcolor)))
-            # Keep black and white readable in both light and dark themes.
-            if name=='黑色': item.setBackground(QBrush(QColor('#FFFFFF')))
-            elif name=='白色': item.setBackground(QBrush(QColor('#555555')))
-            else: item.setBackground(QBrush(QColor('#FFFFFF')))
-            item.setToolTip(f'{self.pinyin.get(c,"")} | {name} | {n} 个')
-            self.list.addItem(item)
+        for c in ordered+others:
+            n=counts.get(c,0); name,color=self.count_color(n)
+            item=QListWidgetItem(); item.setData(Qt.UserRole,c)
+            self.paint_char_item(item,c,n,name,color); self.list.addItem(item)
             if c==selected: self.list.setCurrentItem(item)
         self.list.blockSignals(False)
-        self.filter_chars(self.char_search.text()); self.refresh_samples()
+        self.filter_chars(); self.list.verticalScrollBar().setValue(scroll)
+        self.refresh_samples()
+    def apply_item_filter(self,item):
+        q=self.char_search.text().strip().casefold(); color=self.color_filter.currentText()
+        c=item.data(Qt.UserRole)
+        item.setHidden((q not in c.casefold() and q not in self.pinyin.get(c,'').casefold()) or
+                       (color!='全部颜色' and item.data(Qt.UserRole+1)!=color))
     def filter_chars(self,*args):
-        q=self.char_search.text().strip().casefold()
-        color=self.color_filter.currentText()
-        for i in range(self.list.count()):
-            item=self.list.item(i); c=item.data(Qt.UserRole)
-            item.setHidden((q not in c.casefold() and q not in self.pinyin.get(c,'').casefold()) or
-                           (color!='全部颜色' and item.data(Qt.UserRole+1)!=color))
+        for i in range(self.list.count()): self.apply_item_filter(self.list.item(i))
     def show_all_samples(self):
         self.show_all=True; self.sample_search.clear(); self.refresh_samples()
     def preview_char(self,c,previous=None):

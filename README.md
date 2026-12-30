@@ -137,3 +137,11 @@ GitHub 普通 Git 单文件限制 100 MiB；分卷仍超限时使用 Git LFS（�
 ## 修订与限制
 模型使用作者的 PaddleFormers 推理接口，不依赖未直接调用的 PaddleOCR/PaddleX 包；减少额外依赖冲突。模型仍由 CI 下载，使用 CPU 版 PaddlePaddle。保留 PyInstaller onedir。分卷发布避免单个 Release 附件超过 2 GiB。
 未在 Windows CI 实测；PaddleFormers 对 Windows/CPU 的完整推理兼容性尚未验证，模型作者参考环境为 Linux GPU。不能保证仅通过打包即可在所有 Windows 电脑上推理。若失败请下载 Actions 失败步骤的完整日志（尤其 pip 或 PyInstaller 的第一处错误）。
+
+
+## 1.0.5 更新
+
+- 正文页码输入后按 Enter 跳转（前置页数也可按 Enter）。
+- 框选后可输入其他语言文字；非标准彝文条目始终列在 1165 字之后，支持搜索和颜色筛选。
+- 数量颜色改为整行背景填充，黑色用白字，白色用黑字，其他类别使用亮色。
+- 绑定后原位更新数量和颜色，不自动重排或滚动；点击刷新或更改排序时重新排序。颜色筛选下不匹配的条目隐藏，下面的条目自动上移。
