@@ -15,11 +15,11 @@ class Worker(QThread):
     page_done=Signal(int,str)
     error=Signal(str)
     def __init__(self,path,count):
-        super().__init__(); self.path=path; self.count=count; self.auto_correct=False
+        super().__init__(); self.path=path; self.count=count; self.auto_correct=False; self.references=[]
     def run(self):
         doc=None
         try:
-            doc=Document(self.path); engine=NuosuOCR(); checker=PinyinChecker()
+            doc=Document(self.path); engine=NuosuOCR(); engine.set_references(self.references); checker=PinyinChecker()
             for i in range(self.count):
                 if self.isInterruptionRequested(): break
                 image=doc.render(i,200)
@@ -140,7 +140,7 @@ class SampleList(QListWidget):
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('bburmazhy 1.0.7'); self.resize(1250,800)
+        super().__init__(); self.setWindowTitle('bburmazhy 1.0.8'); self.resize(1250,800)
         self.search_worker=None; self.search_hits=[]; self.store=MappingStore(); self.doc=None; self.page=0; self.image=None; self.worker=None; self.results=[]
         self.chars=json.loads(get_resource_path('data/yi_chars_1165.json').read_text(encoding='utf8'))
         root=QWidget(); self.setCentralWidget(root); layout=QVBoxLayout(root); bar=QHBoxLayout(); layout.addLayout(bar)
@@ -156,6 +156,7 @@ class MainWindow(QMainWindow):
         self.sort_mode=QComboBox(); self.sort_mode.addItems(['默认顺序','数量排序','拼音排序']); ll.addWidget(self.sort_mode)
         self.sort_order=QComboBox(); self.sort_order.addItems(['正序','倒序']); ll.addWidget(self.sort_order)
         self.color_filter=QComboBox(); self.color_filter.addItems(['全部颜色','黑色','白色','绿色','蓝色','紫色','红色','粉色']); ll.addWidget(self.color_filter)
+        self.color_counts=QLabel(); self.color_counts.setWordWrap(True); ll.addWidget(self.color_counts)
         self.list=QListWidget(); ll.addWidget(self.list)
         self.sort_mode.currentIndexChanged.connect(self.refresh_counts)
         self.sort_order.currentIndexChanged.connect(self.refresh_counts)
@@ -276,6 +277,7 @@ class MainWindow(QMainWindow):
             item=QListWidgetItem(); item.setData(Qt.UserRole,c)
             self.paint_char_item(item,c,n,name,color)
             self.list.addItem(item); self.apply_item_filter(item)
+        self.update_color_summary()
         self.refresh_samples()
     def paint_char_item(self,item,c,n,name,color):
         item.setText(f'{c}  ({n})  {self.pinyin.get(c,"")}')
@@ -306,7 +308,14 @@ class MainWindow(QMainWindow):
                 return (i+1,vowels.index(s[len(initial):]),tone,ord(c))
         if s in vowels: return (0,vowels.index(s),tone,ord(c))
         return (999,999,tone,ord(c))
+    def update_color_summary(self):
+        totals={name:0 for name in ['黑色','白色','绿色','蓝色','紫色','红色','粉色']}
+        counts=self.store.counts()
+        for c in self.chars:
+            name,_=self.count_color(counts.get(c,0)); totals[name]+=1
+        self.color_counts.setText('\n'.join(f'{name}：{n} 字' for name,n in totals.items()))
     def refresh_counts(self,*args):
+        self.update_color_summary()
         counts=self.store.counts()
         current=self.list.currentItem()
         selected=current.data(Qt.UserRole) if current else None
@@ -443,6 +452,11 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning(): return
         if not self.doc: return
         self.results=[]; self.output.clear(); self.worker=Worker(str(self.doc.path),self.doc.count)
+        # Snapshot labels on the GUI thread; SQLite connections are thread-bound.
+        self.worker.references=[]
+        for sid,c,page in self.store.samples():
+            row=self.store.sample_by_id(sid)
+            if row: self.worker.references.append((c,row[0]))
         self.worker.auto_correct=self.auto_correct.isChecked(); self.worker.page_done.connect(self.on_page); self.worker.error.connect(lambda s: QMessageBox.warning(self,'识别失败',s)); self.worker.start()
     def on_page(self,i,text):
         self.results.append((i,text)); self.output.append(f'第 {i+1} 页'); self.output.insertPlainText(text+'\n'); self.statusBar().showMessage(f'已识别第 {i+1} 页')
