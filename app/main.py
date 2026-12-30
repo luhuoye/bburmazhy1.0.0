@@ -98,11 +98,18 @@ class SampleList(QListWidget):
         super().__init__(); self.click_count=0; self.last_id=None
         self.timer=QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self.finish)
         self.setIconSize(QSize(96,72))
+        # Defer the context menu until Qt can distinguish a right double click.
+        self.right_timer=QTimer(self); self.right_timer.setSingleShot(True)
+        self.right_pending=None
+        self.right_timer.timeout.connect(self.finish_right)
+    def finish_right(self):
+        sid=self.right_pending; self.right_pending=None
+        if sid is not None: self.right_clicked.emit(sid)
     def mousePressEvent(self,e):
         if e.button()==Qt.RightButton:
             item=self.itemAt(e.position().toPoint())
             if item:
-                self.setCurrentItem(item); self.right_clicked.emit(int(item.data(Qt.UserRole)))
+                self.setCurrentItem(item); self.right_pending=int(item.data(Qt.UserRole)); self.right_timer.start(QApplication.doubleClickInterval())
             e.accept(); return
         if e.button()==Qt.LeftButton:
             item=self.itemAt(e.position().toPoint())
@@ -117,6 +124,7 @@ class SampleList(QListWidget):
         super().mousePressEvent(e)
     def mouseDoubleClickEvent(self,e):
         if e.button()==Qt.RightButton:
+            self.right_timer.stop(); self.right_pending=None
             item=self.itemAt(e.position().toPoint())
             if item:
                 self.setCurrentItem(item)
@@ -132,7 +140,7 @@ class SampleList(QListWidget):
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('bburmazhy 1.0.6'); self.resize(1250,800)
+        super().__init__(); self.setWindowTitle('bburmazhy 1.0.7'); self.resize(1250,800)
         self.search_worker=None; self.search_hits=[]; self.store=MappingStore(); self.doc=None; self.page=0; self.image=None; self.worker=None; self.results=[]
         self.chars=json.loads(get_resource_path('data/yi_chars_1165.json').read_text(encoding='utf8'))
         root=QWidget(); self.setCentralWidget(root); layout=QVBoxLayout(root); bar=QHBoxLayout(); layout.addLayout(bar)
@@ -433,8 +441,6 @@ class MainWindow(QMainWindow):
         if menu.exec(self.view.cursor().pos())==action: self.export_sample(sid,row[1])
     def recognize(self):
         if self.worker and self.worker.isRunning(): return
-        missing=self.store.missing(self.chars)
-        if missing: QMessageBox.warning(self,'缺少映射',f'缺少 {len(missing)} 字：\n'+ ' '.join(missing)); return
         if not self.doc: return
         self.results=[]; self.output.clear(); self.worker=Worker(str(self.doc.path),self.doc.count)
         self.worker.auto_correct=self.auto_correct.isChecked(); self.worker.page_done.connect(self.on_page); self.worker.error.connect(lambda s: QMessageBox.warning(self,'识别失败',s)); self.worker.start()
