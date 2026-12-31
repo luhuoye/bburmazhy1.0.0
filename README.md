@@ -175,3 +175,12 @@ GitHub 普通 Git 单文件限制 100 MiB；分卷仍超限时使用 Git LFS（�
 - PyInstaller 显式收集 torchvision 及其元数据。
 - 构建前检查视觉依赖；仍需重新运行 GitHub Actions 并使用新构建的完整软件包，旧 EXE 不会自动修复。
 - 此构建默认使用 CPU 版 PyTorch；模型加载及逐页识别仍需足够内存。未在 Windows 上实测。
+
+## 1.0.9
+
+- 新增“识别与校对”窗口，逐页显示进度和可编辑文本，支持搜索及按页保存校对结果。
+- 左侧显示原图及已有人工框；双击框按标注文字查找右侧内容，右侧右键双击按文字匹配人工框。重复文字或未标注区域不能保证精确对应；当前模型输出纯文本，不提供自动区域坐标。
+- 右侧可编辑文本；右键菜单可按彝文拼音相似度选择候选（不是字形相似度）。
+- 人工框沿用 SQLite 保存的来源、页码及矩形坐标（300 DPI 像素，左上、右下）；校对文本保存至本地 recognition.sqlite3。
+- GitHub Actions 增加 Inno Setup 安装包。默认 D:\\bburmazhy，D 盘不存在则 C:\\bburmazhy；可选择目录，同一 AppId 升级覆盖程序。用户数据库位于 LocalAppData，不随程序升级覆盖。
+- 安装包构建产物为 bburmazhy-setup；原便携版分卷仍保留。安装包需要 GitHub Actions 实际构建验证。

@@ -140,13 +140,13 @@ class SampleList(QListWidget):
 
 class MainWindow(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle('bburmazhy 1.0.8'); self.resize(1250,800)
-        self.search_worker=None; self.search_hits=[]; self.store=MappingStore(); self.doc=None; self.page=0; self.image=None; self.worker=None; self.results=[]
+        super().__init__(); self.setWindowTitle('bburmazhy 1.0.9'); self.resize(1250,800)
+        self.review=None; self.search_worker=None; self.search_hits=[]; self.store=MappingStore(); self.doc=None; self.page=0; self.image=None; self.worker=None; self.results=[]
         self.chars=json.loads(get_resource_path('data/yi_chars_1165.json').read_text(encoding='utf8'))
         root=QWidget(); self.setCentralWidget(root); layout=QVBoxLayout(root); bar=QHBoxLayout(); layout.addLayout(bar)
         def button(text,fn,lay):
             b=QPushButton(text); b.clicked.connect(fn); lay.addWidget(b); return b
-        button('识别',self.recognize,bar); button('导入 PDF/图片',self.open_file,bar)
+        button('识别',self.recognize,bar); button('识别与校对',self.open_review,bar); button('导入 PDF/图片',self.open_file,bar)
         button('导出 Word',self.export_word,bar); button('搜索',self.search,bar)
         button('导出 TXT',lambda:self.export(False),bar); button('导出 HTML',lambda:self.export(True),bar)
         split=QSplitter(); layout.addWidget(split,3)
@@ -448,9 +448,19 @@ class MainWindow(QMainWindow):
         if not row: return
         menu=QMenu(self); action=menu.addAction('导出框选区域为 PNG')
         if menu.exec(self.view.cursor().pos())==action: self.export_sample(sid,row[1])
+    def open_review(self):
+        if not self.doc: return
+        if self.review and str(self.review.path)==str(self.doc.path):
+            self.review.show(); self.review.raise_(); self.review.activateWindow(); return
+        if self.worker and self.worker.isRunning(): return
+        if self.review: self.review.dispose(); self.review.deleteLater()
+        from .recognition_view import Review
+        self.review=Review(self,str(self.doc.path),self.doc.count,self.store)
+        self.review.show()
     def recognize(self):
         if self.worker and self.worker.isRunning(): return
         if not self.doc: return
+        self.open_review()
         self.results=[]; self.output.clear(); self.worker=Worker(str(self.doc.path),self.doc.count)
         # Snapshot labels on the GUI thread; SQLite connections are thread-bound.
         self.worker.references=[]
@@ -459,6 +469,8 @@ class MainWindow(QMainWindow):
             if row: self.worker.references.append((c,row[0]))
         self.worker.auto_correct=self.auto_correct.isChecked(); self.worker.page_done.connect(self.on_page); self.worker.error.connect(lambda s: QMessageBox.warning(self,'识别失败',s)); self.worker.start()
     def on_page(self,i,text):
+        
+        if self.review and self.doc and self.review.path==str(self.doc.path): self.review.add_page(i,text)
         self.results.append((i,text)); self.output.append(f'第 {i+1} 页'); self.output.insertPlainText(text+'\n'); self.statusBar().showMessage(f'已识别第 {i+1} 页')
     def export_word(self):
         if not self.results:
@@ -468,7 +480,7 @@ class MainWindow(QMainWindow):
         path,_=QFileDialog.getSaveFileName(self,'导出 Word','彝汉大词典.docx','Word (*.docx)')
         if not path: return
         try:
-            export_word(path, self.results, self.doc)
+            export_word(path, sorted(self.review.texts.items()) if self.review and self.review.path==str(self.doc.path) else self.results, self.doc)
             self.statusBar().showMessage('Word 已导出：'+path)
         except Exception as e: QMessageBox.warning(self,'导出失败',str(e))
     def search(self):
@@ -508,9 +520,10 @@ class MainWindow(QMainWindow):
     def export(self,as_html):
         ext='html' if as_html else 'txt'; path,_=QFileDialog.getSaveFileName(self,'导出','result.'+ext,ext.upper()+' (*.'+ext+')')
         if not path: return
+        pages=sorted(self.review.texts.items()) if self.review and self.doc and self.review.path==str(self.doc.path) else self.results
         if as_html:
-            content='<!doctype html><meta charset="utf-8"><title>OCR</title>'+''.join(f'<h2>第 {i+1} 页</h2><pre style="white-space:pre-wrap">{html.escape(t)}</pre>' for i,t in self.results)
-        else: content='\n\n'.join(f'第 {i+1} 页\n{t}' for i,t in self.results)
+            content='<!doctype html><meta charset="utf-8"><title>OCR</title>'+''.join(f'<h2>第 {i+1} 页</h2><pre style="white-space:pre-wrap">{html.escape(t)}</pre>' for i,t in pages)
+        else: content='\n\n'.join(f'第 {i+1} 页\n{t}' for i,t in pages)
         Path(path).write_text(content,encoding='utf8')
     def closeEvent(self,e):
         if self.search_worker and self.search_worker.isRunning():
@@ -518,6 +531,7 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning():
             self.worker.requestInterruption(); QMessageBox.information(self,'请稍候','当前页识别结束后再关闭软件。'); e.ignore(); return
         if self.doc: self.doc.close()
+        if self.review: self.review.dispose()
         self.store.db.close(); e.accept()
 
 def main():

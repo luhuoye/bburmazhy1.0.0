@@ -65,3 +65,6 @@ class MappingStore:
                 if tuple(json.loads(raw)) == tuple(bbox): return sid
             except (TypeError, ValueError): pass
         return None
+
+    # Bounding boxes are stored as [left, top, right, bottom] in 300-DPI
+    # rendered-image pixels. Preserve the existing schema for 1.0.8 databases.
