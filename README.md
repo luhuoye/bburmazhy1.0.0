@@ -184,3 +184,8 @@ GitHub 普通 Git 单文件限制 100 MiB；分卷仍超限时使用 Git LFS（�
 - 人工框沿用 SQLite 保存的来源、页码及矩形坐标（300 DPI 像素，左上、右下）；校对文本保存至本地 recognition.sqlite3。
 - GitHub Actions 增加 Inno Setup 安装包。默认 D:\\bburmazhy，D 盘不存在则 C:\\bburmazhy；可选择目录，同一 AppId 升级覆盖程序。用户数据库位于 LocalAppData，不随程序升级覆盖。
 - 安装包构建产物为 bburmazhy-setup；原便携版分卷仍保留。安装包需要 GitHub Actions 实际构建验证。
+
+
+## 1.0.9 构建修复：大型模型分卷安装
+
+Inno Setup 单个安装程序超过约 4.2 GB 会编译失败。现在启用磁盘分卷，生成 setup.exe 和配套 .bin 文件。下载 Actions 的 bburmazhy-setup 工件后全部解压到同一目录，保留所有 .bin，再运行 setup.exe。标签发布也包含安装分卷。版本仍为 1.0.9。

@@ -12,6 +12,9 @@ OutputDir=..\dist\installer
 OutputBaseFilename=bburmazhy-1.0.9-setup
 Compression=lzma2/fast
 SolidCompression=no
+; Large bundled model: keep each installer volume below Windows size limits.
+DiskSpanning=yes
+DiskSliceSize=1900000000
 CloseApplications=yes
 UninstallDisplayIcon={app}\bburmazhy.exe
 [Files]
