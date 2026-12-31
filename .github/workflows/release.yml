@@ -46,7 +46,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: bburmazhy-setup
-          path: dist/installer/*.exe
+          path: |
+            dist/installer/*.exe
+            dist/installer/*.bin
           retention-days: 7
       - name: Compress and split
         shell: pwsh
@@ -66,7 +68,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Include every installer volume alongside the portable archive.
           $files = @(Get-ChildItem -File 'bburmazhy-Windows.zip*' | ForEach-Object { $_.FullName })
+          $files += @(Get-ChildItem -Path 'dist/installer' -File | Where-Object { $_.Extension -in '.exe', '.bin' } | ForEach-Object { $_.FullName })
           gh release view "$env:GITHUB_REF_NAME" 2>$null
           if ($LASTEXITCODE -ne 0) {
             gh release create "$env:GITHUB_REF_NAME" --title "$env:GITHUB_REF_NAME" --generate-notes
