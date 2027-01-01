@@ -197,3 +197,7 @@ Inno Setup 单个安装程序超过约 4.2 GB 会编译失败。现在启用磁�
 - 便携版为 7z 存储模式（不压缩），每卷约 1500 MiB，文件名为 bburmazhy-Windows.7z.001、.002 等。下载全部分卷到同一目录，用 7-Zip 打开 .001 解压。
 - 每个文件是独立的 Release 附件，可单独下载或重下失败的分卷。不要下载 GitHub 自动生成的 Source code ZIP 来获取安装包。
 - GitHub Actions 工件通常会被平台打包为 ZIP，因此本工作流程直接发布原始分卷到 Releases。软件版本仍为 1.0.9。
+
+## 查找构建下载文件（1.0.9）
+
+Actions 的 Artifacts 显示横线不代表 Release 没有文件。本流程将原始分卷发布到 Releases，而不是 Actions 工件。打开仓库主页右侧 Releases，找到本次运行编号对应的 `build-1.0.9-...`，展开 Assets。也可在运行结果 Summary 中打开下载链接。不要选择 Source code。发布步骤会核对每个文件是否存在，缺失则构建失败。安装版下载 setup.exe 和所有 .bin 到同一目录后运行；便携版下载全部 .7z.001 等分卷后解压。
