@@ -9,12 +9,8 @@ class NuosuOCR:
         self.references = []
 
     def load(self):
-        import torch
-        # Qwen's AutoProcessor also resolves its video processor, even for still images.
-        try:
-            import torchvision
-        except (ImportError, OSError, RuntimeError) as exc:
-            raise RuntimeError('torchvision 缺失或与 PyTorch 不兼容，请使用修复后的完整构建包重新安装。') from exc
+        from .vision_runtime import load_vision
+        torch, torchvision = load_vision()
         from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
         if not (self.path / 'config.json').is_file():
             raise FileNotFoundError(f'模型缺失：{self.path}，请先下载模型')
