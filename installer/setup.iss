@@ -10,7 +10,7 @@ DisableDirPage=no
 PrivilegesRequired=lowest
 OutputDir=..\dist\installer
 OutputBaseFilename=bburmazhy-1.0.9-setup
-Compression=lzma2/fast
+Compression=none
 SolidCompression=no
 ; Large bundled model: keep each installer volume below Windows size limits.
 DiskSpanning=yes

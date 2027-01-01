@@ -189,3 +189,11 @@ GitHub 普通 Git 单文件限制 100 MiB；分卷仍超限时使用 Git LFS（�
 ## 1.0.9 构建修复：大型模型分卷安装
 
 Inno Setup 单个安装程序超过约 4.2 GB 会编译失败。现在启用磁盘分卷，生成 setup.exe 和配套 .bin 文件。下载 Actions 的 bburmazhy-setup 工件后全部解压到同一目录，保留所有 .bin，再运行 setup.exe。标签发布也包含安装分卷。版本仍为 1.0.9。
+
+## 1.0.9：独立下载分卷
+
+- 在 Actions 中运行 Build Windows bburmazhy（Run workflow）。构建成功后到仓库 Releases，打开本次 `build-1.0.9-运行编号-尝试次数` 发布页；标签构建则使用对应标签发布页。
+- 安装包使用 Inno Setup 不压缩存储，按约 1.9 GB 分卷。分别下载 setup.exe 和全部 .bin 到同一目录，运行 setup.exe；不需要再解压。
+- 便携版为 7z 存储模式（不压缩），每卷约 1500 MiB，文件名为 bburmazhy-Windows.7z.001、.002 等。下载全部分卷到同一目录，用 7-Zip 打开 .001 解压。
+- 每个文件是独立的 Release 附件，可单独下载或重下失败的分卷。不要下载 GitHub 自动生成的 Source code ZIP 来获取安装包。
+- GitHub Actions 工件通常会被平台打包为 ZIP，因此本工作流程直接发布原始分卷到 Releases。软件版本仍为 1.0.9。
