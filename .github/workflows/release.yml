@@ -79,4 +79,20 @@ jobs:
           }
           gh release upload "$tag" @files --clobber
           if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
-          Write-Host "Individual files: https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$tag"
+          # Verify the actual release assets, not only local files.
+          $remoteJson = gh release view "$tag" --json assets
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read published release' }
+          $remote = $remoteJson | ConvertFrom-Json
+          foreach ($file in $files) {
+            $name = [System.IO.Path]::GetFileName($file)
+            if (!($remote.assets | Where-Object { $_.name -eq $name })) { throw "Release asset missing: $name" }
+          }
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$tag"
+          Write-Host "Individual files: $url"
+          "## Windows 安装包下载" >> $env:GITHUB_STEP_SUMMARY
+          "[打开本次 Release，分别下载文件]($url)" >> $env:GITHUB_STEP_SUMMARY
+          "" >> $env:GITHUB_STEP_SUMMARY
+          "下载 setup.exe 和全部 .bin 到同一目录，运行 setup.exe。便携版分卷是另一种安装方式。" >> $env:GITHUB_STEP_SUMMARY
+          foreach ($asset in $remote.assets) {
+            "- [$($asset.name)]($($asset.url))" >> $env:GITHUB_STEP_SUMMARY
+          }
