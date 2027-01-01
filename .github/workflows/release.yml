@@ -43,38 +43,40 @@ jobs:
           if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { throw 'Inno Setup install failed' } }
           & $iscc installer/setup.iss
           if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bburmazhy-setup
-          path: |
-            dist/installer/*.exe
-            dist/installer/*.bin
-          retention-days: 7
-      - name: Compress and split
+      - name: Create uncompressed split portable archive
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $seven = 'C:\Program Files\7-Zip\7z.exe'
           if (!(Test-Path $seven)) { throw '7-Zip missing' }
-          & $seven a -tzip -mx=1 -v1500m bburmazhy-Windows.zip ./dist/bburmazhy
-          if ($LASTEXITCODE -ne 0) { throw 'archive failed' }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bburmazhy-Windows
-          path: bburmazhy-Windows.zip*
-          retention-days: 7
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
+          # Store mode: no compression. Each volume is independently downloadable.
+          & $seven a -t7z -mx=0 -v1500m bburmazhy-Windows.7z ./dist/bburmazhy
+          if ($LASTEXITCODE -ne 0) { throw 'Archive creation failed' }
+          $parts = @(Get-ChildItem -File 'bburmazhy-Windows.7z.*')
+          if ($parts.Count -eq 0) { throw 'No portable volumes produced' }
+          $parts | Select-Object Name, Length
+      - name: Publish individual download files to GitHub Releases
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Include every installer volume alongside the portable archive.
-          $files = @(Get-ChildItem -File 'bburmazhy-Windows.zip*' | ForEach-Object { $_.FullName })
-          $files += @(Get-ChildItem -Path 'dist/installer' -File | Where-Object { $_.Extension -in '.exe', '.bin' } | ForEach-Object { $_.FullName })
-          gh release view "$env:GITHUB_REF_NAME" 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create "$env:GITHUB_REF_NAME" --title "$env:GITHUB_REF_NAME" --generate-notes
-            if ($LASTEXITCODE -ne 0) { throw 'release creation failed' }
+          $ErrorActionPreference = 'Stop'
+          # Manual workflow runs also publish a release, not a single zipped artifact.
+          if ($env:GITHUB_REF -like 'refs/tags/*') {
+            $tag = $env:GITHUB_REF_NAME
+          } else {
+            $tag = "build-1.0.9-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           }
-          gh release upload "$env:GITHUB_REF_NAME" @files --clobber
-          if ($LASTEXITCODE -ne 0) { throw 'release upload failed' }
+          $installer = @(Get-ChildItem 'dist/installer' -File | Where-Object { $_.Extension -in '.exe', '.bin' })
+          $parts = @(Get-ChildItem -File 'bburmazhy-Windows.7z.*')
+          if (!($installer | Where-Object Extension -eq '.exe')) { throw 'Installer EXE missing' }
+          if (!($installer | Where-Object Extension -eq '.bin')) { throw 'Installer volumes missing' }
+          $files = @($installer | ForEach-Object { $_.FullName }) + @($parts | ForEach-Object { $_.FullName })
+          gh release view "$tag" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create "$tag" --target "$env:GITHUB_SHA" --title "$tag" --notes 'Download the installer EXE and all BIN volumes separately into the same folder. Portable 7z volumes are an alternative; download all parts before extracting.'
+            if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
+          }
+          gh release upload "$tag" @files --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Release upload failed' }
+          Write-Host "Individual files: https://github.com/$env:GITHUB_REPOSITORY/releases/tag/$tag"
